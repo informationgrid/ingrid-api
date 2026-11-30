@@ -1,5 +1,7 @@
 package de.ingrid.ingridapi.ogc.records.items
 
+import io.ktor.http.URLBuilder
+import io.ktor.http.takeFrom
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
@@ -12,6 +14,51 @@ import kotlin.test.assertTrue
 
 class GeoDcatMapperTest {
     private val baseUrl = "http://localhost"
+
+    @Test
+    fun `adds hydra paging metadata and links for a middle page`() {
+        val model = GeoDcatMapper.emptyModel()
+        val itemsUrl = "$baseUrl/ogc/records/collections/test-collection/items"
+        val bbox = "1,2,3,4"
+        GeoDcatMapper.addPagedCollection(model, itemsUrl, 25, 10, 10, bbox)
+
+        val currentPageUrl = buildPagingHref(itemsUrl, 10, 10, "geodcat", bbox)
+        val currentPage = model.getResource(currentPageUrl)
+        fun property(name: String) = model.createProperty(GeoDcatVocabulary.HYDRA + name)
+
+        assertTrue(model.contains(currentPage, RDF.type, model.createResource(GeoDcatVocabulary.HYDRA + "PagedCollection")))
+        assertEquals("25", currentPage.getProperty(property("totalItems")).literal.string)
+        assertEquals(GeoDcatVocabulary.XSD + "integer", currentPage.getProperty(property("totalItems")).literal.datatypeURI)
+        assertEquals("10", currentPage.getProperty(property("itemsPerPage")).literal.string)
+        assertEquals("10", URLBuilder().takeFrom(currentPage.uri).parameters["offset"])
+        assertEquals(bbox, URLBuilder().takeFrom(currentPage.uri).parameters["bbox"])
+        assertEquals(buildPagingHref(itemsUrl, 10, 0, "geodcat", bbox), currentPage.getProperty(property("firstPage")).resource.uri)
+        assertEquals(buildPagingHref(itemsUrl, 10, 0, "geodcat", bbox), currentPage.getProperty(property("previousPage")).resource.uri)
+        assertEquals(buildPagingHref(itemsUrl, 10, 20, "geodcat", bbox), currentPage.getProperty(property("nextPage")).resource.uri)
+        assertEquals(buildPagingHref(itemsUrl, 10, 20, "geodcat", bbox), currentPage.getProperty(property("lastPage")).resource.uri)
+    }
+
+    @Test
+    fun `omits unavailable hydra page links and handles nonpositive limits`() {
+        val itemsUrl = "$baseUrl/ogc/records/collections/test-collection/items"
+        val hydra = GeoDcatVocabulary.HYDRA
+        val firstPageModel = GeoDcatMapper.emptyModel()
+        GeoDcatMapper.addPagedCollection(firstPageModel, itemsUrl, 25, 10, 0, null)
+        val firstPage = firstPageModel.getResource(buildPagingHref(itemsUrl, 10, 0, "geodcat", null))
+        assertTrue(!firstPage.hasProperty(firstPageModel.createProperty(hydra + "previousPage")))
+
+        val lastPageModel = GeoDcatMapper.emptyModel()
+        GeoDcatMapper.addPagedCollection(lastPageModel, itemsUrl, 25, 10, 20, null)
+        val lastPage = lastPageModel.getResource(buildPagingHref(itemsUrl, 10, 20, "geodcat", null))
+        assertTrue(!lastPage.hasProperty(lastPageModel.createProperty(hydra + "nextPage")))
+
+        val noLimitModel = GeoDcatMapper.emptyModel()
+        GeoDcatMapper.addPagedCollection(noLimitModel, itemsUrl, 25, 0, 0, null)
+        val noLimitPage = noLimitModel.getResource(buildPagingHref(itemsUrl, 0, 0, "geodcat", null))
+        assertEquals("25", noLimitPage.getProperty(noLimitModel.createProperty(hydra + "totalItems")).literal.string)
+        assertTrue(!noLimitPage.hasProperty(noLimitModel.createProperty(hydra + "firstPage")))
+        assertTrue(!noLimitPage.hasProperty(noLimitModel.createProperty(hydra + "lastPage")))
+    }
 
     @Test
     fun `maps dataset metadata to GeoDCAT`() {

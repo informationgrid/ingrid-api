@@ -28,6 +28,46 @@ internal object GeoDcatMapper {
 
     fun emptyModel(): Model = createModel()
 
+    internal fun addPagedCollection(
+        model: Model,
+        itemsUrl: String,
+        total: Long,
+        limit: Int,
+        offset: Int,
+        bbox: String?,
+    ) {
+        model.setNsPrefix("hydra", GeoDcatVocabulary.HYDRA)
+        val collection =
+            model.createResource(buildPagingHref(itemsUrl, limit, offset, "geodcat", bbox))
+        collection.addProperty(RDF.type, model.createResource(GeoDcatVocabulary.HYDRA + "PagedCollection"))
+        collection.addProperty(
+            model.createProperty(GeoDcatVocabulary.HYDRA + "totalItems"),
+            model.createTypedLiteral(total.toString(), XSDDatatype.XSDinteger),
+        )
+        collection.addProperty(
+            model.createProperty(GeoDcatVocabulary.HYDRA + "itemsPerPage"),
+            model.createTypedLiteral(limit.toString(), XSDDatatype.XSDinteger),
+        )
+        if (limit <= 0) return
+
+        createPagingLinks(itemsUrl, total, limit, offset, "geodcat", bbox).forEach { link ->
+            val propertyName =
+                when (link.rel) {
+                    "first" -> "firstPage"
+                    "prev" -> "previousPage"
+                    "next" -> "nextPage"
+                    "last" -> "lastPage"
+                    else -> null
+                }
+            propertyName?.let { property ->
+                collection.addProperty(
+                    model.createProperty(GeoDcatVocabulary.HYDRA + property),
+                    model.createResource(link.href),
+                )
+            }
+        }
+    }
+
     fun map(
         record: JsonObject,
         catalogId: String,

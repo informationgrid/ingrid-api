@@ -66,6 +66,7 @@ class OgcRecordsGeoDcatTest {
                     "Should contain the configured contributor ID",
                 )
                 assertTrue(body.contains("MU_Niedersachsen"), "Should contain the configured catalog publisher")
+                assertTrue(!body.contains("hydra:"), "Single-item output should not contain Hydra paging metadata")
                 assertTrue(body.contains("<dct:title>NUMIS</dct:title>"), "Should contain the configured catalog title")
                 assertTrue(body.contains("https://numis.niedersachsen.de"), "Should contain the configured publisher URL")
                 assertTrue(
@@ -165,6 +166,26 @@ class OgcRecordsGeoDcatTest {
                 assertTrue(
                     body.contains("rdf:about=\"http://localhost/ogc/records/collections/test-collection/items/record-2\""),
                     "Should contain record-2 URI",
+                )
+                assertTrue(body.contains("hydra:PagedCollection"), "Should contain a Hydra paged collection")
+                assertTrue(
+                    body.contains("rdf:about=\"http://localhost/ogc/records/collections/test-collection/items?limit=10&amp;offset=0&amp;f=geodcat\""),
+                    "Should identify the current collection page",
+                )
+                assertTrue(
+                    body.contains("<hydra:totalItems rdf:datatype=\"http://www.w3.org/2001/XMLSchema#integer\"") &&
+                        body.contains(">2</hydra:totalItems>"),
+                    "Should contain the total item count as an integer",
+                )
+                assertTrue(!body.contains("<hydra:nextPage"), "The final page should not have a next link")
+
+                val nextPageBody =
+                    client.get("/ogc/records/collections/test-collection/items?f=geodcat&limit=1")
+                        .bodyAsText()
+                assertTrue(nextPageBody.contains("<hydra:nextPage"), "A next page should be available with limit 1")
+                assertTrue(
+                    nextPageBody.contains("rdf:resource=\"http://localhost/ogc/records/collections/test-collection/items?limit=1&amp;offset=1&amp;f=geodcat\""),
+                    "The next page link should point to offset 1",
                 )
             }
         }

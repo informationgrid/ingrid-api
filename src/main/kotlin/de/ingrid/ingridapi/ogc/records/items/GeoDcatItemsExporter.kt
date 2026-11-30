@@ -1,6 +1,7 @@
 package de.ingrid.ingridapi.ogc.records.items
 
 import com.jillesvangurp.ktsearch.SearchResponse
+import com.jillesvangurp.ktsearch.total
 import de.ingrid.ingridapi.atom.requestBaseUrl
 import de.ingrid.ingridapi.ogc.records.FeatureCollection
 import io.ktor.http.ContentType
@@ -52,6 +53,14 @@ class GeoDcatItemsExporter : ItemsExporter {
             mainModel.add(itemModel)
             mainModel.setNsPrefixes(itemModel.nsPrefixMap)
         }
+        GeoDcatMapper.addPagedCollection(
+            mainModel,
+            "$baseUrl/ogc/records/collections/$catalogId/items",
+            searchResponse?.total ?: 0L,
+            limit,
+            offset,
+            bbox,
+        )
 
         val writer = StringWriter()
         mainModel.write(writer, "RDF/XML-ABBREV")

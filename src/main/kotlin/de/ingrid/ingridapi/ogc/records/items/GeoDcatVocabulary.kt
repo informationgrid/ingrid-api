@@ -3,6 +3,7 @@ package de.ingrid.ingridapi.ogc.records.items
 internal object GeoDcatVocabulary {
     const val DCAT = "http://www.w3.org/ns/dcat#"
     const val DCT = "http://purl.org/dc/terms/"
+    const val HYDRA = "http://www.w3.org/ns/hydra/core#"
     const val DCATDE = "http://dcat-ap.de/def/dcatde/"
     const val DCATAP = "http://data.europa.eu/r5r/"
     const val GEODCATAP = "http://data.europa.eu/930/def/geodcat-ap#"

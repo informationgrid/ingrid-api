@@ -17,6 +17,28 @@ fun parseBboxParam(bbox: String?): List<Double>? {
     }
 }
 
+fun buildPagingHref(
+    baseUrl: String,
+    limit: Int,
+    offset: Int,
+    format: String?,
+    bbox: String?,
+): String {
+    val builder = URLBuilder().takeFrom(baseUrl)
+    builder.parameters.apply {
+        set("limit", limit.toString())
+        set("offset", offset.toString())
+        if (format != null) set("f", format)
+        if (bbox != null) set("bbox", bbox)
+    }
+    val built = builder.build()
+    return if (baseUrl.startsWith("http") || baseUrl.startsWith("//")) {
+        built.toString()
+    } else {
+        built.fullPath
+    }
+}
+
 fun createPagingLinks(
     baseUrl: String,
     total: Long,
@@ -34,27 +56,13 @@ fun createPagingLinks(
             "index" -> "application/json"
             "xml", "iso" -> "application/xml"
             "ingrid-index-json" -> "application/vnd.ingrid.index+json"
-            "geodcat-xml" -> "application/rdf+xml"
+            "geodcat", "geodcat-xml" -> "application/rdf+xml"
             else -> "application/json"
         }
 
     val contentType = getContentType(format)
 
-    fun buildHref(newOffset: Int): String {
-        val builder = URLBuilder().takeFrom(baseUrl)
-        builder.parameters.apply {
-            set("limit", limit.toString())
-            set("offset", newOffset.toString())
-            if (format != null) set("f", format)
-            if (bbox != null) set("bbox", bbox)
-        }
-        val built = builder.build()
-        return if (baseUrl.startsWith("http") || baseUrl.startsWith("//")) {
-            built.toString()
-        } else {
-            built.fullPath
-        }
-    }
+    fun buildHref(newOffset: Int): String = buildPagingHref(baseUrl, limit, newOffset, format, bbox)
 
     // Next link
     if (offset + limit < total) {

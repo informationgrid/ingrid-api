@@ -1,0 +1,94 @@
+package de.ingrid.ingridapi.ogc.records.items
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+import org.apache.jena.vocabulary.DCTerms
+import org.apache.jena.vocabulary.RDF
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+class GeoDcatMapperTest {
+    private val baseUrl = "http://localhost"
+
+    @Test
+    fun `maps dataset metadata to GeoDCAT`() {
+        val record =
+            Json.parseToJsonElement(
+                """{"idf":${datasetIdf().quoteForJson()},"t03_catalogue.cat_name":"Test catalog"}""",
+            ).jsonObject
+        val model = GeoDcatMapper.map(record, "test-collection", "dataset-1", baseUrl)
+        val dataset = model.getResource("$baseUrl/ogc/records/collections/test-collection/items/dataset-1")
+        fun property(uri: String) = model.createProperty(uri)
+
+        assertTrue(model.contains(dataset, RDF.type, model.createResource(GeoDcatVocabulary.DCAT + "Dataset")))
+        assertEquals("Dataset title", dataset.getProperty(DCTerms.title).string)
+        assertEquals("citation-id-1", dataset.getProperty(property(GeoDcatVocabulary.ADMS + "identifier")).resource.getProperty(property(GeoDcatVocabulary.SKOS + "notation")).string)
+        assertEquals("2024-01-15", dataset.getProperty(DCTerms.issued).literal.string)
+        assertEquals(GeoDcatVocabulary.XSD + "date", dataset.getProperty(DCTerms.modified).literal.datatypeURI)
+
+        val publisher = dataset.getProperty(DCTerms.publisher).resource
+        assertEquals("Publishing Agency", publisher.getProperty(property(GeoDcatVocabulary.FOAF + "name")).string)
+        val contact = dataset.getProperty(property(GeoDcatVocabulary.DCAT + "contactPoint")).resource
+        assertEquals("mailto:contact@example.org", contact.getProperty(property(GeoDcatVocabulary.VCARD + "hasEmail")).resource.uri)
+        assertEquals("http://dcat-ap.de/def/licenses/cc-by", dataset.getProperty(property(GeoDcatVocabulary.DCAT + "distribution")).resource.getProperty(DCTerms.license).resource.uri)
+
+        val distribution = dataset.getProperty(property(GeoDcatVocabulary.DCAT + "distribution")).resource
+        assertEquals("http://localhost/documents/dataset.csv", distribution.getProperty(property(GeoDcatVocabulary.DCAT + "downloadURL")).resource.uri)
+        assertEquals(GeoDcatVocabulary.FILE_TYPE_AUTHORITY + "CSV", distribution.getProperty(DCTerms.format).resource.uri)
+        assertEquals("2023-12-31", dataset.getProperty(DCTerms.temporal).resource.getProperty(property(GeoDcatVocabulary.DCAT + "endDate")).literal.string)
+        assertTrue(dataset.getProperty(DCTerms.spatial).resource.getProperty(property(GeoDcatVocabulary.DCAT + "bbox")).literal.string.contains("6.0 50.0"))
+        assertTrue(model.contains(dataset, property(GeoDcatVocabulary.DCAT + "keyword"), "Water quality"))
+        assertTrue(model.contains(dataset, property(GeoDcatVocabulary.DCAT + "theme"), model.createResource(GeoDcatVocabulary.DATA_THEME_AUTHORITY + "ENVI")))
+        assertEquals(GeoDcatVocabulary.FREQUENCY_AUTHORITY + "ANNUAL", dataset.getProperty(DCTerms.accrualPeriodicity).resource.uri)
+        assertEquals(GeoDcatVocabulary.LANGUAGE_AUTHORITY + "DEU", dataset.getProperty(DCTerms.language).resource.uri)
+        assertTrue(dataset.hasProperty(property(GeoDcatVocabulary.DCATAP + "hvdCategory")))
+        assertEquals(GeoDcatVocabulary.HVD_LEGISLATION, dataset.getProperty(property(GeoDcatVocabulary.DCATAP + "applicableLegislation")).resource.uri)
+        assertTrue(dataset.listProperties(DCTerms.conformsTo).toList().any { it.resource.getProperty(DCTerms.title)?.string == "INSPIRE data specification" })
+        val catalogRecord = model.getResource("$baseUrl/ogc/records/collections/test-collection/items/dataset-1#record")
+        assertEquals("2024-02-25", catalogRecord.getProperty(DCTerms.modified).literal.string)
+    }
+
+    @Test
+    fun `maps service endpoints and operated dataset`() {
+        val record = Json.parseToJsonElement("""{"idf":${serviceIdf().quoteForJson()}}""").jsonObject
+        val model = GeoDcatMapper.map(record, "test-collection", "service-1", baseUrl)
+        val service = model.getResource("$baseUrl/ogc/records/collections/test-collection/items/service-1")
+
+        assertTrue(model.contains(service, RDF.type, model.createResource(GeoDcatVocabulary.DCAT + "DataService")))
+        assertEquals("https://maps.example.org/wms", service.getProperty(model.createProperty(GeoDcatVocabulary.DCAT + "endpointURL")).resource.uri)
+        assertEquals("https://maps.example.org/wms", service.getProperty(model.createProperty(GeoDcatVocabulary.DCAT + "endpointDescription")).resource.uri)
+        assertEquals(
+            "$baseUrl/ogc/records/collections/test-collection/items/dataset-1",
+            service.getProperty(model.createProperty(GeoDcatVocabulary.DCAT + "servesDataset")).resource.uri,
+        )
+    }
+
+    @Test
+    fun `uses flat fields when IDF XML is malformed or missing`() {
+        val record =
+            Json.parseToJsonElement(
+                """{"idf":"<invalid","title":"Flat title","modified":"2024-05-06","obj_class":"3","t011_obj_serv_op_connpoint.connect_point":"service.example.org/wms","url":"/documents/flat.zip","format":"zip"}""",
+            ).jsonObject
+        val model = GeoDcatMapper.map(record, "test-collection", "flat-1", baseUrl)
+        val service = model.getResource("$baseUrl/ogc/records/collections/test-collection/items/flat-1")
+
+        assertEquals("Flat title", service.getProperty(DCTerms.title).string)
+        assertEquals("2024-05-06", service.getProperty(DCTerms.modified).literal.string)
+        assertTrue(model.contains(service, RDF.type, model.createResource(GeoDcatVocabulary.DCAT + "DataService")))
+        assertEquals("http://service.example.org/wms", service.getProperty(model.createProperty(GeoDcatVocabulary.DCAT + "endpointURL")).resource.uri)
+        val distribution = assertNotNull(service.getProperty(model.createProperty(GeoDcatVocabulary.DCAT + "distribution"))).resource
+        assertEquals("http://localhost/documents/flat.zip", distribution.getProperty(model.createProperty(GeoDcatVocabulary.DCAT + "downloadURL")).resource.uri)
+        assertEquals(GeoDcatVocabulary.FILE_TYPE_AUTHORITY + "ZIP", distribution.getProperty(DCTerms.format).resource.uri)
+    }
+
+    private fun datasetIdf(): String =
+        javaClass.getResource("/geodcat/dataset-idf.xml")!!.readText()
+
+    private fun serviceIdf(): String =
+        javaClass.getResource("/geodcat/service-idf.xml")!!.readText()
+
+    private fun String.quoteForJson(): String = JsonPrimitive(this).toString()
+}

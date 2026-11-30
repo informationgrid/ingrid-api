@@ -52,7 +52,7 @@ class OgcRecordsGeoDcatTest {
                 assertTrue(body.contains("xmlns:dcat=\"http://www.w3.org/ns/dcat#\""), "Should contain DCAT namespace")
                 assertTrue(body.contains("xmlns:dct=\"http://purl.org/dc/terms/\""), "Should contain DCTerms namespace")
                 assertTrue(
-                    body.contains("rdf:about=\"/ogc/records/collections/test-collection/items/record-1\""),
+                    body.contains("rdf:about=\"http://localhost/ogc/records/collections/test-collection/items/record-1\""),
                     "Should contain about URI",
                 )
                 assertTrue(body.contains("<dct:title>Test Title</dct:title>"), "Should contain title")
@@ -62,7 +62,11 @@ class OgcRecordsGeoDcatTest {
                 )
                 assertTrue(body.contains("<dct:identifier>test-uuid-123</dct:identifier>"), "Should contain identifier")
 //                assertTrue(body.contains("<dct:issued>2023-01-01</dct:issued>"), "Should contain issued date")
-                assertTrue(body.contains("<dct:modified>2023-06-23</dct:modified>"), "Should contain modified date")
+                assertTrue(
+                    body.contains("rdf:datatype=\"http://www.w3.org/2001/XMLSchema#date\""),
+                    "Should contain the date datatype",
+                )
+                assertTrue(body.contains("2023-06-23</dct:modified>"), "Should contain the modified date")
             }
         }
 
@@ -144,11 +148,11 @@ class OgcRecordsGeoDcatTest {
                 assertTrue(body.contains("<dct:title>Title 1</dct:title>"), "Should contain Title 1")
                 assertTrue(body.contains("<dct:title>Title 2</dct:title>"), "Should contain Title 2")
                 assertTrue(
-                    body.contains("rdf:about=\"/ogc/records/collections/test-collection/items/record-1\""),
+                    body.contains("rdf:about=\"http://localhost/ogc/records/collections/test-collection/items/record-1\""),
                     "Should contain record-1 URI",
                 )
                 assertTrue(
-                    body.contains("rdf:about=\"/ogc/records/collections/test-collection/items/record-2\""),
+                    body.contains("rdf:about=\"http://localhost/ogc/records/collections/test-collection/items/record-2\""),
                     "Should contain record-2 URI",
                 )
             }

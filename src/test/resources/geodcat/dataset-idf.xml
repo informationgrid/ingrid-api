@@ -1,0 +1,141 @@
+<idf:html
+    xmlns:idf="http://www.portalu.de/IDF/1.0"
+    xmlns:gmd="http://www.isotc211.org/2005/gmd"
+    xmlns:gco="http://www.isotc211.org/2005/gco"
+    xmlns:gmx="http://www.isotc211.org/2005/gmx"
+    xmlns:gts="http://www.isotc211.org/2005/gts"
+    xmlns:gml="http://www.opengis.net/gml/3.2"
+    xmlns:xlink="http://www.w3.org/1999/xlink">
+  <idf:body>
+    <idf:idfMdMetadata>
+      <gmd:fileIdentifier><gco:CharacterString>dataset-1</gco:CharacterString></gmd:fileIdentifier>
+      <gmd:dateStamp><gco:Date>2024-02-25</gco:Date></gmd:dateStamp>
+      <gmd:language><gco:CharacterString>ger</gco:CharacterString></gmd:language>
+      <gmd:hierarchyLevel><gmd:MD_ScopeCode codeListValue="dataset"/></gmd:hierarchyLevel>
+      <gmd:identificationInfo>
+        <gmd:MD_DataIdentification>
+          <gmd:citation>
+            <gmd:CI_Citation>
+              <gmd:title><gco:CharacterString>Dataset title</gco:CharacterString></gmd:title>
+              <gmd:identifier><gmd:MD_Identifier><gmd:code><gco:CharacterString>citation-id-1</gco:CharacterString></gmd:code></gmd:MD_Identifier></gmd:identifier>
+              <gmd:date>
+                <gmd:CI_Date>
+                  <gmd:date><gco:Date>2024-01-15</gco:Date></gmd:date>
+                  <gmd:dateType><gmd:CI_DateTypeCode codeListValue="publication"/></gmd:dateType>
+                </gmd:CI_Date>
+              </gmd:date>
+              <gmd:date>
+                <gmd:CI_Date>
+                  <gmd:date><gco:Date>2024-02-20</gco:Date></gmd:date>
+                  <gmd:dateType><gmd:CI_DateTypeCode codeListValue="revision"/></gmd:dateType>
+                </gmd:CI_Date>
+              </gmd:date>
+              <gmd:citedResponsibleParty>
+                <gmd:CI_ResponsibleParty>
+                  <gmd:organisationName><gco:CharacterString>Publishing Agency</gco:CharacterString></gmd:organisationName>
+                  <gmd:role><gmd:CI_RoleCode codeListValue="publisher"/></gmd:role>
+                </gmd:CI_ResponsibleParty>
+              </gmd:citedResponsibleParty>
+            </gmd:CI_Citation>
+          </gmd:citation>
+          <gmd:abstract><gco:CharacterString>Dataset description</gco:CharacterString></gmd:abstract>
+          <gmd:pointOfContact>
+            <gmd:CI_ResponsibleParty>
+              <gmd:organisationName><gco:CharacterString>Contact Agency</gco:CharacterString></gmd:organisationName>
+              <gmd:contactInfo>
+                <gmd:CI_Contact>
+                  <gmd:address>
+                    <gmd:CI_Address>
+                      <gmd:electronicMailAddress><gco:CharacterString>contact@example.org</gco:CharacterString></gmd:electronicMailAddress>
+                    </gmd:CI_Address>
+                  </gmd:address>
+                </gmd:CI_Contact>
+              </gmd:contactInfo>
+              <gmd:role><gmd:CI_RoleCode codeListValue="pointOfContact"/></gmd:role>
+            </gmd:CI_ResponsibleParty>
+          </gmd:pointOfContact>
+          <gmd:descriptiveKeywords>
+            <gmd:MD_Keywords>
+              <gmd:keyword><gmx:Anchor xlink:href="http://publications.europa.eu/resource/authority/data-theme/ENVI">Environment</gmx:Anchor></gmd:keyword>
+              <gmd:keyword><gco:CharacterString>Water quality</gco:CharacterString></gmd:keyword>
+              <gmd:keyword><gmx:Anchor xlink:href="http://data.europa.eu/bna/c_123456">High-value data</gmx:Anchor></gmd:keyword>
+              <gmd:thesaurusName><gmd:CI_Citation><gmd:title><gco:CharacterString>Open Data themes</gco:CharacterString></gmd:title></gmd:CI_Citation></gmd:thesaurusName>
+            </gmd:MD_Keywords>
+          </gmd:descriptiveKeywords>
+          <gmd:extent>
+            <gmd:EX_Extent>
+              <gmd:geographicElement>
+                <gmd:EX_GeographicBoundingBox>
+                  <gmd:westBoundLongitude><gco:Decimal>6.0</gco:Decimal></gmd:westBoundLongitude>
+                  <gmd:eastBoundLongitude><gco:Decimal>9.0</gco:Decimal></gmd:eastBoundLongitude>
+                  <gmd:southBoundLatitude><gco:Decimal>50.0</gco:Decimal></gmd:southBoundLatitude>
+                  <gmd:northBoundLatitude><gco:Decimal>53.0</gco:Decimal></gmd:northBoundLatitude>
+                </gmd:EX_GeographicBoundingBox>
+              </gmd:geographicElement>
+              <gmd:temporalElement>
+                <gmd:EX_TemporalExtent>
+                  <gmd:extent>
+                    <gml:TimePeriod>
+                      <gml:beginPosition>2020-01-01</gml:beginPosition>
+                      <gml:endPosition>2023-12-31</gml:endPosition>
+                    </gml:TimePeriod>
+                  </gmd:extent>
+                </gmd:EX_TemporalExtent>
+              </gmd:temporalElement>
+            </gmd:EX_Extent>
+          </gmd:extent>
+          <gmd:resourceMaintenance>
+            <gmd:MD_MaintenanceInformation>
+              <gmd:maintenanceAndUpdateFrequency><gmd:MD_MaintenanceFrequencyCode codeListValue="annually"/></gmd:maintenanceAndUpdateFrequency>
+            </gmd:MD_MaintenanceInformation>
+          </gmd:resourceMaintenance>
+          <gmd:resourceConstraints>
+            <gmd:MD_LegalConstraints>
+              <gmd:accessConstraints><gmd:MD_RestrictionCode codeListValue="otherRestrictions"/></gmd:accessConstraints>
+              <gmd:otherConstraints><gco:CharacterString>{"id":"cc-by","quelle":"Source Agency"}</gco:CharacterString></gmd:otherConstraints>
+            </gmd:MD_LegalConstraints>
+          </gmd:resourceConstraints>
+          <gmd:spatialResolution>
+            <gmd:MD_Resolution><gmd:distance><gco:Distance uom="m">10</gco:Distance></gmd:distance></gmd:MD_Resolution>
+          </gmd:spatialResolution>
+        </gmd:MD_DataIdentification>
+      </gmd:identificationInfo>
+      <gmd:distributionInfo>
+        <gmd:MD_Distribution>
+          <gmd:transferOptions>
+            <gmd:MD_DigitalTransferOptions>
+              <gmd:onLine>
+                <gmd:CI_OnlineResource>
+                  <gmd:linkage><gmd:URL>/documents/dataset.csv</gmd:URL></gmd:linkage>
+                  <gmd:name><gco:CharacterString>CSV download</gco:CharacterString></gmd:name>
+                  <gmd:description><gco:CharacterString>Dataset file</gco:CharacterString></gmd:description>
+                  <gmd:function><gmd:CI_OnLineFunctionCode codeListValue="download"/></gmd:function>
+                  <gmd:applicationProfile><gco:CharacterString>csv</gco:CharacterString></gmd:applicationProfile>
+                </gmd:CI_OnlineResource>
+              </gmd:onLine>
+            </gmd:MD_DigitalTransferOptions>
+          </gmd:transferOptions>
+        </gmd:MD_Distribution>
+      </gmd:distributionInfo>
+      <gmd:dataQualityInfo>
+        <gmd:DQ_DataQuality>
+          <gmd:lineage><gmd:LI_Lineage><gmd:statement><gco:CharacterString>Derived from annual monitoring.</gco:CharacterString></gmd:statement></gmd:LI_Lineage></gmd:lineage>
+          <gmd:report>
+            <gmd:DQ_DomainConsistency>
+              <gmd:result>
+                <gmd:DQ_ConformanceResult>
+                  <gmd:specification><gmd:CI_Citation><gmd:title><gco:CharacterString>INSPIRE data specification</gco:CharacterString></gmd:title></gmd:CI_Citation></gmd:specification>
+                </gmd:DQ_ConformanceResult>
+              </gmd:result>
+            </gmd:DQ_DomainConsistency>
+          </gmd:report>
+        </gmd:DQ_DataQuality>
+      </gmd:dataQualityInfo>
+      <gmd:referenceSystemInfo>
+        <gmd:MD_ReferenceSystem>
+          <gmd:referenceSystemIdentifier><gmd:RS_Identifier><gmd:code><gco:CharacterString>EPSG:25832</gco:CharacterString></gmd:code></gmd:RS_Identifier></gmd:referenceSystemIdentifier>
+        </gmd:MD_ReferenceSystem>
+      </gmd:referenceSystemInfo>
+    </idf:idfMdMetadata>
+  </idf:body>
+</idf:html>

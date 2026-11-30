@@ -14,6 +14,8 @@ import io.mockk.mockk
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import org.apache.jena.rdf.model.ModelFactory
+import java.io.StringReader
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -43,8 +45,17 @@ class OgcRecordsGeoDcatTest {
                         "modified" to JsonPrimitive("2023-06-23"),
                     ),
                 )
+            val storedRdf =
+                "\n<?xml version='1.0' encoding='UTF-8'?>\n" +
+                    """<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dcat="http://www.w3.org/ns/dcat#" xmlns:dct="http://purl.org/dc/terms/"><dcat:Dataset rdf:about="https://data.example.org/dataset/1"><dct:title>Stored title</dct:title></dcat:Dataset></rdf:RDF>"""
 
             coEvery { esService.getIndexDocument("test-collection", "record-1") } returns recordJson
+            coEvery {
+                esService.getIndexDocument("test-collection", "stored-record")
+            } returns JsonObject(mapOf("rdf" to JsonPrimitive(storedRdf)))
+            coEvery {
+                esService.getIndexDocument("test-collection", "malformed-rdf")
+            } returns JsonObject(mapOf("title" to JsonPrimitive("Fallback title"), "rdf" to JsonPrimitive("<rdf:RDF>")))
 
             client.get("/ogc/records/collections/test-collection/items/record-1?f=geodcat").apply {
                 val body = bodyAsText()
@@ -80,6 +91,16 @@ class OgcRecordsGeoDcatTest {
                 )
                 assertTrue(body.contains("2023-06-23</dct:modified>"), "Should contain the modified date")
             }
+
+            val storedResponse = client.get("/ogc/records/collections/test-collection/items/stored-record?f=geodcat")
+            assertEquals(HttpStatusCode.OK, storedResponse.status)
+            assertEquals(storedRdf.trimStart(), storedResponse.bodyAsText(), "A valid stored RDF document should be returned after leading whitespace is removed")
+
+            val malformedResponse = client.get("/ogc/records/collections/test-collection/items/malformed-rdf?f=geodcat")
+            val malformedBody = malformedResponse.bodyAsText()
+            assertEquals(HttpStatusCode.OK, malformedResponse.status, "Malformed stored RDF should fall back to generation")
+            assertTrue(malformedBody.contains("<dct:title>Fallback title</dct:title>"))
+            assertTrue(malformedBody.contains("rdf:about=\"http://localhost/ogc/records/collections/test-collection/items/malformed-rdf\""))
         }
 
     @Test
@@ -96,6 +117,9 @@ class OgcRecordsGeoDcatTest {
                 configureOgcRecordsRouting()
             }
 
+            val storedRdf =
+                "\n<?xml version='1.0' encoding='UTF-8'?>\n" +
+                    """<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dcat="http://www.w3.org/ns/dcat#" xmlns:dct="http://purl.org/dc/terms/"><dcat:Dataset rdf:about="https://data.example.org/dataset/1"><dct:title>Stored collection title</dct:title></dcat:Dataset></rdf:RDF>"""
             val mockResponseJson =
                 """
                 {
@@ -110,7 +134,7 @@ class OgcRecordsGeoDcatTest {
                         "_index": "test-index",
                         "_id": "record-1",
                         "_score": 1.0,
-                        "_source": { "title": "Title 1", "description": "Desc 1" },
+                        "_source": { "title": "Title 1", "description": "Desc 1", "rdf": ${JsonPrimitive(storedRdf)} },
                         "fields": {},
                         "sort": [],
                         "inner_hits": {},
@@ -157,11 +181,18 @@ class OgcRecordsGeoDcatTest {
             client.get("/ogc/records/collections/test-collection/items?f=geodcat").apply {
                 val body = bodyAsText()
                 assertEquals(HttpStatusCode.OK, status, "Status should be OK. Body: $body")
-                assertTrue(body.contains("<dct:title>Title 1</dct:title>"), "Should contain Title 1")
+                assertTrue(!body.contains("<dct:title>Title 1</dct:title>"), "Stored RDF should take precedence over generated metadata")
                 assertTrue(body.contains("<dct:title>Title 2</dct:title>"), "Should contain Title 2")
+                assertTrue(body.contains("https://data.example.org/dataset/1"), "Should contain the stored dataset subject and catalog link")
+                assertTrue(body.contains("<dct:title>Stored collection title</dct:title>"), "Should contain the stored dataset metadata")
+                val rdfModel = ModelFactory.createDefaultModel().read(StringReader(body), "http://localhost", "RDF/XML")
                 assertTrue(
-                    body.contains("rdf:about=\"http://localhost/ogc/records/collections/test-collection/items/record-1\""),
-                    "Should contain record-1 URI",
+                    rdfModel.contains(
+                        rdfModel.createResource("http://localhost/ogc/records/collections/test-collection"),
+                        rdfModel.createProperty("http://www.w3.org/ns/dcat#dataset"),
+                        rdfModel.createResource("https://data.example.org/dataset/1"),
+                    ),
+                    "The catalog should link to the stored dataset URI",
                 )
                 assertTrue(
                     body.contains("rdf:about=\"http://localhost/ogc/records/collections/test-collection/items/record-2\""),

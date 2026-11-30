@@ -2,6 +2,7 @@ package de.ingrid.ingridapi.ogc.records.items
 
 import de.ingrid.ingridapi.atom.service.IdfXml
 import de.ingrid.ingridapi.core.services.asSafeString
+import io.github.oshai.kotlinlogging.KotlinLogging.logger
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -17,6 +18,7 @@ import org.apache.jena.vocabulary.DCTerms
 import org.apache.jena.vocabulary.RDF
 import org.apache.jena.vocabulary.RDFS
 import org.w3c.dom.Node
+import java.io.StringReader
 import java.net.URI
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -25,8 +27,68 @@ import java.time.OffsetDateTime
 internal object GeoDcatMapper {
     private const val TODO_PUBLISHER = "TODO: map the catalog publisher"
     private const val TODO_THEME = "TODO: map dcat:theme for non-open-data records"
+    private val log = logger {}
 
     fun emptyModel(): Model = createModel()
+
+    internal fun storedRdf(record: JsonObject): String? =
+        when (val value = record["rdf"]) {
+            is JsonPrimitive -> value.takeIf { it.isString }?.contentOrNull?.let(::normalizeStoredRdf)
+            is JsonArray ->
+                value.firstNotNullOfOrNull { element ->
+                    (element as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull?.let(::normalizeStoredRdf)
+                }
+            else -> null
+        }
+
+    private fun normalizeStoredRdf(rdf: String): String? =
+        rdf.trimStart { it == '\uFEFF' || it.isWhitespace() }.takeIf(String::isNotBlank)
+
+    internal fun parseStoredRdf(
+        rdf: String,
+        baseUri: String,
+    ): Model? {
+        val normalizedRdf = normalizeStoredRdf(rdf) ?: return null
+        val model = createModel()
+        return try {
+            model.read(StringReader(normalizedRdf), baseUri, "RDF/XML")
+            model.takeUnless(Model::isEmpty)
+        } catch (exception: Exception) {
+            log.warn(exception) { "Unable to parse stored GeoDCAT RDF/XML at $baseUri; generating RDF instead" }
+            null
+        }
+    }
+
+    internal fun mergeStoredRdf(
+        model: Model,
+        stored: Model,
+        catalogId: String,
+        baseUrl: String,
+        record: JsonObject,
+        config: GeoDcatConfig,
+    ) {
+        val existingPrefixes = model.nsPrefixMap
+        model.add(stored)
+        existingPrefixes.forEach { (prefix, namespace) -> model.setNsPrefix(prefix, namespace) }
+        stored.nsPrefixMap.forEach { (prefix, namespace) ->
+            if (prefix !in existingPrefixes) {
+                model.setNsPrefix(prefix, namespace)
+            }
+        }
+
+        val catalogUri = "$baseUrl/ogc/records/collections/$catalogId"
+        val catalog = addCatalogResource(model, catalogUri, catalogId, record, config)
+        listOf(
+            "Dataset" to "dataset",
+            "DataService" to "service",
+            "CatalogRecord" to "record",
+        ).forEach { (type, property) ->
+            val resourceType = model.createResource(GeoDcatVocabulary.DCAT + type)
+            model.listResourcesWithProperty(RDF.type, resourceType).toList().forEach { subject ->
+                catalog.addProperty(model.createProperty(GeoDcatVocabulary.DCAT + property), subject)
+            }
+        }
+    }
 
     internal fun addPagedCollection(
         model: Model,
@@ -973,36 +1035,7 @@ internal object GeoDcatMapper {
         idf: org.w3c.dom.Document?,
         config: GeoDcatConfig,
     ) {
-        val catalog = model.createResource(catalogUri)
-        catalog.addProperty(RDF.type, model.createResource(GeoDcatVocabulary.DCAT + "Catalog"))
-        val catalogTitle =
-            config.catalogTitle.takeIf(String::isNotBlank)
-                ?: first(record, null, "", "t03_catalogue.cat_name")
-                ?: catalogId
-        catalog.addProperty(DCTerms.title, catalogTitle)
-        catalog.addProperty(
-            DCTerms.description,
-            config.catalogDescription.takeIf(String::isNotBlank) ?: "TODO: add a catalog description",
-        )
-        val publisherName = config.catalogPublisherName.takeIf(String::isNotBlank)
-        if (publisherName != null) {
-            val publisherUri =
-                config.catalogPublisherUrl.takeIf(String::isNotBlank)?.let { url ->
-                    runCatching { URI(url) }.getOrNull()?.takeIf(URI::isAbsolute)?.toString()
-                }
-            val publisher = publisherUri?.let(model::createResource) ?: model.createResource()
-            publisher.addProperty(RDF.type, model.createResource(GeoDcatVocabulary.FOAF + "Agent"))
-            publisher.addProperty(model.createProperty(GeoDcatVocabulary.FOAF + "name"), publisherName)
-            publisherUri?.let {
-                publisher.addProperty(
-                    model.createProperty(GeoDcatVocabulary.FOAF + "homepage"),
-                    model.createResource(it),
-                )
-            }
-            catalog.addProperty(DCTerms.publisher, publisher)
-        } else {
-            catalog.addProperty(RDFS.comment, TODO_PUBLISHER)
-        }
+        val catalog = addCatalogResource(model, catalogUri, catalogId, record, config)
         catalog.addProperty(
             model.createProperty(GeoDcatVocabulary.DCAT + if (isService) "service" else "dataset"),
             resource,
@@ -1034,6 +1067,46 @@ internal object GeoDcatMapper {
             }
         }
         catalog.addProperty(model.createProperty(GeoDcatVocabulary.DCAT + "record"), catalogRecord)
+    }
+
+    private fun addCatalogResource(
+        model: Model,
+        catalogUri: String,
+        catalogId: String,
+        record: JsonObject,
+        config: GeoDcatConfig,
+    ): Resource {
+        val catalog = model.createResource(catalogUri)
+        catalog.addProperty(RDF.type, model.createResource(GeoDcatVocabulary.DCAT + "Catalog"))
+        val catalogTitle =
+            config.catalogTitle.takeIf(String::isNotBlank)
+                ?: first(record, null, "", "t03_catalogue.cat_name")
+                ?: catalogId
+        catalog.addProperty(DCTerms.title, catalogTitle)
+        catalog.addProperty(
+            DCTerms.description,
+            config.catalogDescription.takeIf(String::isNotBlank) ?: "TODO: add a catalog description",
+        )
+        val publisherName = config.catalogPublisherName.takeIf(String::isNotBlank)
+        if (publisherName != null) {
+            val publisherUri =
+                config.catalogPublisherUrl.takeIf(String::isNotBlank)?.let { url ->
+                    runCatching { URI(url) }.getOrNull()?.takeIf(URI::isAbsolute)?.toString()
+                }
+            val publisher = publisherUri?.let(model::createResource) ?: model.createResource()
+            publisher.addProperty(RDF.type, model.createResource(GeoDcatVocabulary.FOAF + "Agent"))
+            publisher.addProperty(model.createProperty(GeoDcatVocabulary.FOAF + "name"), publisherName)
+            publisherUri?.let {
+                publisher.addProperty(
+                    model.createProperty(GeoDcatVocabulary.FOAF + "homepage"),
+                    model.createResource(it),
+                )
+            }
+            catalog.addProperty(DCTerms.publisher, publisher)
+        } else {
+            catalog.addProperty(RDFS.comment, TODO_PUBLISHER)
+        }
+        return catalog
     }
 
     private fun citationIdentifier(idf: org.w3c.dom.Document?): String? =

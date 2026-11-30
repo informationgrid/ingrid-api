@@ -10,10 +10,81 @@ import org.apache.jena.vocabulary.RDF
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class GeoDcatMapperTest {
     private val baseUrl = "http://localhost"
+
+    @Test
+    fun `extracts stored RDF from string and array fields`() {
+        val storedRdf = "<rdf:RDF/>"
+
+        assertEquals(storedRdf, GeoDcatMapper.storedRdf(Json.parseToJsonElement("""{"rdf":${JsonPrimitive(storedRdf)}}""").jsonObject))
+        assertEquals(
+            storedRdf,
+            GeoDcatMapper.storedRdf(
+                Json.parseToJsonElement("""{"rdf":[null, 1, " ", ${JsonPrimitive(storedRdf)}]}""").jsonObject,
+            ),
+        )
+        val declaredRdf = "<?xml version='1.0' encoding='UTF-8'?>\n$storedRdf"
+        assertEquals(
+            declaredRdf,
+            GeoDcatMapper.storedRdf(
+                Json.parseToJsonElement("""{"rdf":${JsonPrimitive("\n \uFEFF$declaredRdf")}}""").jsonObject,
+            ),
+        )
+        assertEquals(
+            declaredRdf,
+            GeoDcatMapper.storedRdf(
+                Json.parseToJsonElement("""{"rdf":[" \n", ${JsonPrimitive("  $declaredRdf")}] }""").jsonObject,
+            ),
+        )
+        assertNull(GeoDcatMapper.storedRdf(Json.parseToJsonElement("{} ").jsonObject))
+        assertNull(GeoDcatMapper.storedRdf(Json.parseToJsonElement("""{"rdf":"  "}""").jsonObject))
+        assertNull(GeoDcatMapper.storedRdf(Json.parseToJsonElement("""{"rdf":"\uFEFF  "}""").jsonObject))
+        assertNull(GeoDcatMapper.storedRdf(Json.parseToJsonElement("""{"rdf":7}""").jsonObject))
+    }
+
+    @Test
+    fun `parses valid stored RDF and rejects malformed RDF`() {
+        assertNotNull(GeoDcatMapper.parseStoredRdf(storedDatasetAndServiceRdf(), "$baseUrl/item/1"))
+        val declaredRdf = "\n  <?xml version='1.0' encoding='UTF-8'?>\n${storedDatasetAndServiceRdf()}"
+        val parsedDeclaredRdf = assertNotNull(GeoDcatMapper.parseStoredRdf(declaredRdf, "$baseUrl/item/1"))
+        assertEquals(
+            "Stored dataset",
+            parsedDeclaredRdf.getResource("https://data.example.org/dataset/1").getProperty(DCTerms.title).string,
+        )
+        assertNull(GeoDcatMapper.parseStoredRdf("<rdf:RDF>", "$baseUrl/item/1"))
+    }
+
+    @Test
+    fun `merges stored dataset and service subjects into the catalog`() {
+        val stored = assertNotNull(GeoDcatMapper.parseStoredRdf(storedDatasetAndServiceRdf(), "$baseUrl/item/1"))
+        val model = GeoDcatMapper.emptyModel()
+        val record = Json.parseToJsonElement("""{"t03_catalogue.cat_name":"Stored catalog"}""").jsonObject
+        val config =
+            GeoDcatConfig(
+                contributorId = "",
+                catalogTitle = "Configured catalog",
+                catalogDescription = "Configured description",
+                catalogPublisherName = "Configured publisher",
+                catalogPublisherUrl = "https://publisher.example.org",
+            )
+
+        GeoDcatMapper.mergeStoredRdf(model, stored, "test-collection", baseUrl, record, config)
+
+        val catalog = model.getResource("$baseUrl/ogc/records/collections/test-collection")
+        val dataset = model.getResource("https://data.example.org/dataset/1")
+        val service = model.getResource("https://data.example.org/service/1")
+        assertEquals("Configured catalog", catalog.getProperty(DCTerms.title).string)
+        assertEquals("Stored dataset", dataset.getProperty(DCTerms.title).string)
+        assertEquals("Stored service", service.getProperty(DCTerms.title).string)
+        assertTrue(model.contains(catalog, model.createProperty(GeoDcatVocabulary.DCAT + "dataset"), dataset))
+        assertTrue(model.contains(catalog, model.createProperty(GeoDcatVocabulary.DCAT + "service"), service))
+        assertTrue(!model.containsResource(model.getResource("$baseUrl/ogc/records/collections/test-collection/items/1")))
+        assertEquals(GeoDcatVocabulary.DCT, model.nsPrefixMap["dct"])
+    }
 
     @Test
     fun `adds hydra paging metadata and links for a middle page`() {
@@ -183,6 +254,22 @@ class GeoDcatMapperTest {
 
     private fun datasetIdf(): String =
         javaClass.getResource("/geodcat/dataset-idf.xml")!!.readText()
+
+    private fun storedDatasetAndServiceRdf(): String =
+        """
+        <rdf:RDF
+            xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+            xmlns:dcat="http://www.w3.org/ns/dcat#"
+            xmlns:dct="http://example.org/terms#"
+            xmlns:dcterms="http://purl.org/dc/terms/">
+            <dcat:Dataset rdf:about="https://data.example.org/dataset/1">
+                <dcterms:title>Stored dataset</dcterms:title>
+            </dcat:Dataset>
+            <dcat:DataService rdf:about="https://data.example.org/service/1">
+                <dcterms:title>Stored service</dcterms:title>
+            </dcat:DataService>
+        </rdf:RDF>
+        """.trimIndent()
 
     private fun serviceIdf(): String =
         javaClass.getResource("/geodcat/service-idf.xml")!!.readText()

@@ -49,9 +49,17 @@ class GeoDcatItemsExporter : ItemsExporter {
         searchResponse?.hits?.hits?.forEach { hit ->
             val record = hit.source ?: return@forEach
             val recordId = hit.id
-            val itemModel = createGeoDcatModel(record, catalogId, recordId, baseUrl, config)
-            mainModel.add(itemModel)
-            mainModel.setNsPrefixes(itemModel.nsPrefixMap)
+            val itemUri = "$baseUrl/ogc/records/collections/$catalogId/items/$recordId"
+            val storedModel = GeoDcatMapper.storedRdf(record)?.let { rdf ->
+                GeoDcatMapper.parseStoredRdf(rdf, itemUri)
+            }
+            if (storedModel != null) {
+                GeoDcatMapper.mergeStoredRdf(mainModel, storedModel, catalogId, baseUrl, record, config)
+            } else {
+                val itemModel = createGeoDcatModel(record, catalogId, recordId, baseUrl, config)
+                mainModel.add(itemModel)
+                mainModel.setNsPrefixes(itemModel.nsPrefixMap)
+            }
         }
         GeoDcatMapper.addPagedCollection(
             mainModel,
@@ -86,6 +94,12 @@ class GeoDcatItemsExporter : ItemsExporter {
 
         try {
             val baseUrl = requestBaseUrl(call, rootPath)
+            val itemUri = "$baseUrl/ogc/records/collections/$catalogId/items/$recordId"
+            val storedRdf = GeoDcatMapper.storedRdf(record)
+            if (storedRdf != null && GeoDcatMapper.parseStoredRdf(storedRdf, itemUri) != null) {
+                call.respondText(storedRdf, ContentType.parse("application/rdf+xml"))
+                return
+            }
             val config = GeoDcatConfig.from(call.application.environment.config)
             val model = createGeoDcatModel(record, catalogId, recordId, baseUrl, config)
             val writer = StringWriter()

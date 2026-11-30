@@ -17,6 +17,7 @@ import org.apache.jena.vocabulary.DCTerms
 import org.apache.jena.vocabulary.RDF
 import org.apache.jena.vocabulary.RDFS
 import org.w3c.dom.Node
+import java.net.URI
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
@@ -32,6 +33,7 @@ internal object GeoDcatMapper {
         catalogId: String,
         recordId: String,
         baseUrl: String,
+        config: GeoDcatConfig = GeoDcatConfig(),
     ): Model {
         val model = createModel()
         val itemUri = "$baseUrl/ogc/records/collections/$catalogId/items/$recordId"
@@ -57,6 +59,12 @@ internal object GeoDcatMapper {
                 model.createResource(GeoDcatVocabulary.DCAT + "Dataset")
             }
         resource.addProperty(RDF.type, resourceType)
+        if (!isService && config.contributorId.isNotBlank()) {
+            resource.addProperty(
+                model.createProperty(GeoDcatVocabulary.DCATDE + "contributorID"),
+                model.createResource(config.contributorId),
+            )
+        }
 
         val title =
             first(
@@ -153,7 +161,7 @@ internal object GeoDcatMapper {
         addLandingPage(model, resource, itemUri)
         addDistributions(model, resource, record, idf, baseUrl)
         if (isService) addServiceProperties(model, resource, record, idf, itemUri, baseUrl)
-        addCatalog(model, catalogUri, catalogId, itemUri, resource, isService, language, record, idf)
+        addCatalog(model, catalogUri, catalogId, itemUri, resource, isService, language, record, idf, config)
         if (!resource.hasProperty(model.createProperty(GeoDcatVocabulary.DCAT + "theme"))) {
             resource.addProperty(RDFS.comment, TODO_THEME)
         }
@@ -923,12 +931,38 @@ internal object GeoDcatMapper {
         language: String?,
         record: JsonObject,
         idf: org.w3c.dom.Document?,
+        config: GeoDcatConfig,
     ) {
         val catalog = model.createResource(catalogUri)
         catalog.addProperty(RDF.type, model.createResource(GeoDcatVocabulary.DCAT + "Catalog"))
-        catalog.addProperty(DCTerms.title, first(record, null, "", "t03_catalogue.cat_name") ?: catalogId)
-        catalog.addProperty(DCTerms.description, "TODO: add a catalog description")
-        catalog.addProperty(RDFS.comment, TODO_PUBLISHER)
+        val catalogTitle =
+            config.catalogTitle.takeIf(String::isNotBlank)
+                ?: first(record, null, "", "t03_catalogue.cat_name")
+                ?: catalogId
+        catalog.addProperty(DCTerms.title, catalogTitle)
+        catalog.addProperty(
+            DCTerms.description,
+            config.catalogDescription.takeIf(String::isNotBlank) ?: "TODO: add a catalog description",
+        )
+        val publisherName = config.catalogPublisherName.takeIf(String::isNotBlank)
+        if (publisherName != null) {
+            val publisherUri =
+                config.catalogPublisherUrl.takeIf(String::isNotBlank)?.let { url ->
+                    runCatching { URI(url) }.getOrNull()?.takeIf(URI::isAbsolute)?.toString()
+                }
+            val publisher = publisherUri?.let(model::createResource) ?: model.createResource()
+            publisher.addProperty(RDF.type, model.createResource(GeoDcatVocabulary.FOAF + "Agent"))
+            publisher.addProperty(model.createProperty(GeoDcatVocabulary.FOAF + "name"), publisherName)
+            publisherUri?.let {
+                publisher.addProperty(
+                    model.createProperty(GeoDcatVocabulary.FOAF + "homepage"),
+                    model.createResource(it),
+                )
+            }
+            catalog.addProperty(DCTerms.publisher, publisher)
+        } else {
+            catalog.addProperty(RDFS.comment, TODO_PUBLISHER)
+        }
         catalog.addProperty(
             model.createProperty(GeoDcatVocabulary.DCAT + if (isService) "service" else "dataset"),
             resource,

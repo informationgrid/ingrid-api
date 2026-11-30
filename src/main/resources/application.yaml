@@ -52,3 +52,11 @@ ktor:
     urlReadTimeout: "$ATOM_URL_READ_TIMEOUT:1000"
     queryExtension: "$ATOM_QUERY_EXTENSION:"
     supportedLanguages: "$ATOM_SUPPORTED_LANGUAGES:de"
+  dcat:
+    contributor_id: "$DCAT_CONTRIBUTOR_ID:http://dcat-ap.de/def/contributors/NUMIS"
+    catalog:
+      publisher:
+        name: "$DCAT_CATALOG_PUBLISHER_NAME:MU_Niedersachsen"
+        url: "$DCAT_CATALOG_PUBLISHER_URL:https://numis.niedersachsen.de"
+      description: "$DCAT_CATALOG_DESCRIPTION:Das niedersächsiche Umweltportal"
+      title: "$DCAT_CATALOG_TITLE:NUMIS"

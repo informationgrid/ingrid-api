@@ -19,11 +19,35 @@ class GeoDcatMapperTest {
             Json.parseToJsonElement(
                 """{"idf":${datasetIdf().quoteForJson()},"t03_catalogue.cat_name":"Test catalog"}""",
             ).jsonObject
-        val model = GeoDcatMapper.map(record, "test-collection", "dataset-1", baseUrl)
+        val config =
+            GeoDcatConfig(
+                contributorId = "http://dcat-ap.de/def/contributors/TEST",
+                catalogTitle = "Configured catalog",
+                catalogDescription = "Configured description",
+                catalogPublisherName = "Configured publisher",
+                catalogPublisherUrl = "https://publisher.example.org",
+            )
+        val model = GeoDcatMapper.map(record, "test-collection", "dataset-1", baseUrl, config)
         val dataset = model.getResource("$baseUrl/ogc/records/collections/test-collection/items/dataset-1")
+        val catalog = model.getResource("$baseUrl/ogc/records/collections/test-collection")
         fun property(uri: String) = model.createProperty(uri)
 
         assertTrue(model.contains(dataset, RDF.type, model.createResource(GeoDcatVocabulary.DCAT + "Dataset")))
+        assertEquals(
+            "http://dcat-ap.de/def/contributors/TEST",
+            dataset.getProperty(property(GeoDcatVocabulary.DCATDE + "contributorID")).resource.uri,
+        )
+        assertEquals("Configured catalog", catalog.getProperty(DCTerms.title).string)
+        assertEquals("Configured description", catalog.getProperty(DCTerms.description).string)
+        val catalogPublisher = catalog.getProperty(DCTerms.publisher).resource
+        assertEquals(
+            "Configured publisher",
+            catalogPublisher.getProperty(property(GeoDcatVocabulary.FOAF + "name")).string,
+        )
+        assertEquals(
+            "https://publisher.example.org",
+            catalogPublisher.getProperty(property(GeoDcatVocabulary.FOAF + "homepage")).resource.uri,
+        )
         assertEquals("Dataset title", dataset.getProperty(DCTerms.title).string)
         assertEquals("citation-id-1", dataset.getProperty(property(GeoDcatVocabulary.ADMS + "identifier")).resource.getProperty(property(GeoDcatVocabulary.SKOS + "notation")).string)
         assertEquals("2024-01-15", dataset.getProperty(DCTerms.issued).literal.string)
@@ -58,6 +82,7 @@ class GeoDcatMapperTest {
         val service = model.getResource("$baseUrl/ogc/records/collections/test-collection/items/service-1")
 
         assertTrue(model.contains(service, RDF.type, model.createResource(GeoDcatVocabulary.DCAT + "DataService")))
+        assertTrue(!service.hasProperty(model.createProperty(GeoDcatVocabulary.DCATDE + "contributorID")))
         assertEquals("https://maps.example.org/wms", service.getProperty(model.createProperty(GeoDcatVocabulary.DCAT + "endpointURL")).resource.uri)
         assertEquals("https://maps.example.org/wms", service.getProperty(model.createProperty(GeoDcatVocabulary.DCAT + "endpointDescription")).resource.uri)
         assertEquals(
@@ -82,6 +107,31 @@ class GeoDcatMapperTest {
         val distribution = assertNotNull(service.getProperty(model.createProperty(GeoDcatVocabulary.DCAT + "distribution"))).resource
         assertEquals("http://localhost/documents/flat.zip", distribution.getProperty(model.createProperty(GeoDcatVocabulary.DCAT + "downloadURL")).resource.uri)
         assertEquals(GeoDcatVocabulary.FILE_TYPE_AUTHORITY + "ZIP", distribution.getProperty(DCTerms.format).resource.uri)
+    }
+
+    @Test
+    fun `blank catalog config falls back to record values and placeholder`() {
+        val record =
+            Json.parseToJsonElement(
+                """{"title":"Flat title","t03_catalogue.cat_name":"Record catalog"}""",
+            ).jsonObject
+        val config =
+            GeoDcatConfig(
+                contributorId = "",
+                catalogTitle = "",
+                catalogDescription = "",
+                catalogPublisherName = "",
+                catalogPublisherUrl = "",
+            )
+        val model = GeoDcatMapper.map(record, "test-collection", "flat-2", baseUrl, config)
+        val dataset = model.getResource("$baseUrl/ogc/records/collections/test-collection/items/flat-2")
+        val catalog = model.getResource("$baseUrl/ogc/records/collections/test-collection")
+
+        assertEquals("Record catalog", catalog.getProperty(DCTerms.title).string)
+        assertEquals("TODO: add a catalog description", catalog.getProperty(DCTerms.description).string)
+        assertTrue(!catalog.hasProperty(DCTerms.publisher))
+        assertTrue(model.contains(catalog, org.apache.jena.vocabulary.RDFS.comment, "TODO: map the catalog publisher"))
+        assertTrue(!dataset.hasProperty(model.createProperty(GeoDcatVocabulary.DCATDE + "contributorID")))
     }
 
     private fun datasetIdf(): String =

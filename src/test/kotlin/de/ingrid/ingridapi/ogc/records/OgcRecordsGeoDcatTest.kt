@@ -61,6 +61,17 @@ class OgcRecordsGeoDcatTest {
                     "Should contain description",
                 )
                 assertTrue(body.contains("<dct:identifier>test-uuid-123</dct:identifier>"), "Should contain identifier")
+                assertTrue(
+                    body.contains("http://dcat-ap.de/def/contributors/NUMIS"),
+                    "Should contain the configured contributor ID",
+                )
+                assertTrue(body.contains("MU_Niedersachsen"), "Should contain the configured catalog publisher")
+                assertTrue(body.contains("<dct:title>NUMIS</dct:title>"), "Should contain the configured catalog title")
+                assertTrue(body.contains("https://numis.niedersachsen.de"), "Should contain the configured publisher URL")
+                assertTrue(
+                    body.contains("Das niedersächsiche Umweltportal"),
+                    "Should contain the configured catalog description",
+                )
 //                assertTrue(body.contains("<dct:issued>2023-01-01</dct:issued>"), "Should contain issued date")
                 assertTrue(
                     body.contains("rdf:datatype=\"http://www.w3.org/2001/XMLSchema#date\""),

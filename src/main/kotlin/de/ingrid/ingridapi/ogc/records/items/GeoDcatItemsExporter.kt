@@ -21,8 +21,9 @@ class GeoDcatItemsExporter : ItemsExporter {
         catalogId: String,
         recordId: String,
         baseUrl: String,
+        config: GeoDcatConfig,
     ): Model {
-        return GeoDcatMapper.map(record, catalogId, recordId, baseUrl)
+        return GeoDcatMapper.map(record, catalogId, recordId, baseUrl, config)
     }
 
     override suspend fun respond(
@@ -33,6 +34,7 @@ class GeoDcatItemsExporter : ItemsExporter {
         offset: Int,
         bbox: String?,
     ) {
+        val config = GeoDcatConfig.from(call.application.environment.config)
         val rootPath =
             call.application.environment.config
                 .propertyOrNull("ktor.deployment.rootPath")
@@ -46,7 +48,7 @@ class GeoDcatItemsExporter : ItemsExporter {
         searchResponse?.hits?.hits?.forEach { hit ->
             val record = hit.source ?: return@forEach
             val recordId = hit.id
-            val itemModel = createGeoDcatModel(record, catalogId, recordId, baseUrl)
+            val itemModel = createGeoDcatModel(record, catalogId, recordId, baseUrl, config)
             mainModel.add(itemModel)
             mainModel.setNsPrefixes(itemModel.nsPrefixMap)
         }
@@ -75,7 +77,8 @@ class GeoDcatItemsExporter : ItemsExporter {
 
         try {
             val baseUrl = requestBaseUrl(call, rootPath)
-            val model = createGeoDcatModel(record, catalogId, recordId, baseUrl)
+            val config = GeoDcatConfig.from(call.application.environment.config)
+            val model = createGeoDcatModel(record, catalogId, recordId, baseUrl, config)
             val writer = StringWriter()
             model.write(writer, "RDF/XML-ABBREV")
             call.respondText(writer.toString(), ContentType.parse("application/rdf+xml"))

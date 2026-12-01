@@ -5,22 +5,10 @@ import kotlin.test.assertFalse
 
 class IsoItemsExporterTest {
     @Test
-    fun testTransformationDoesNotIncludeXmlDeclaration() {
-        val idf =
-            """
-            <idf:idfMdMetadata xmlns:idf="http://www.portalu.de/IDF/1.0" uuid="test-uuid" id="test-id">
-                <idf:idfResponsibleParty>
-                    <idf:individualName>John Doe</idf:individualName>
-                </idf:idfResponsibleParty>
-            </idf:idfMdMetadata>
-            """.trimIndent()
+    fun stripsXmlDeclarationFromCollectionItems() {
+        val iso = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><gmd:MD_Metadata/>"
+        val result = IsoItemsExporter().stripXmlDeclaration(iso)
 
-        val exporter = IsoItemsExporter()
-        val result = exporter.transformIdfToIso(idf)
-
-        println("Transformation result:\n$result")
-
-        // The issue states it contains <?xml version ... which must be removed
-        assertFalse(result.contains("<?xml"), "Result should NOT contain XML declaration")
+        assertFalse(result.contains("<?xml"), "Collection item should not include XML declaration")
     }
 }

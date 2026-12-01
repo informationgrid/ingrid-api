@@ -1,11 +1,11 @@
 package de.ingrid.ingridapi.atom
 
 import de.ingrid.ingridapi.atom.service.AtomUrlBuilder
-import de.ingrid.ingridapi.atom.service.IdfUtils
 import de.ingrid.ingridapi.atom.service.IdfXml
 import de.ingrid.ingridapi.atom.service.MimeTypes
 import de.ingrid.ingridapi.atom.service.assureDateTime
 import de.ingrid.ingridapi.atom.service.extractEpsgCodeNumber
+import de.ingrid.ingridapi.core.services.IndexDocument
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -13,7 +13,6 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class AtomServiceTest {
-
     @Test
     fun testAssureDateTime() {
         assertEquals("2024-02-01T00:00:00Z", assureDateTime("2024-02-01"))
@@ -41,30 +40,28 @@ class AtomServiceTest {
     }
 
     @Test
-    fun testParseIdfDocumentAndExtractMetadata() {
-        val doc = IdfXml.parse(AtomTestHelpers.SERVICE_IDF)
+    fun testParseXmlDocumentAndEvaluateXPath() {
+        val doc =
+            IdfXml.parse(
+                """<gmd:MD_Metadata xmlns:gmd="http://www.isotc211.org/2005/gmd" xmlns:gco="http://www.isotc211.org/2005/gco">
+                  <gmd:fileIdentifier><gco:CharacterString>service-uuid-1</gco:CharacterString></gmd:fileIdentifier>
+                </gmd:MD_Metadata>""",
+            )
 
         assertEquals("service-uuid-1", IdfXml.getString(doc, "//gmd:fileIdentifier/gco:CharacterString"))
-        assertEquals(
-            "Test Download Service",
-            IdfXml.getString(doc, "//gmd:identificationInfo//gmd:citation/gmd:CI_Citation/gmd:title/gco:CharacterString"),
-        )
-        assertEquals(
-            listOf("dataset-uuid-1"),
-            IdfXml.getStringList(doc, "//srv:operatesOn/@uuidref"),
-        )
         assertTrue(IdfXml.nodeExists(doc, "//gmd:fileIdentifier"))
         assertFalse(IdfXml.nodeExists(doc, "//gmd:doesNotExist"))
     }
 
     @Test
-    fun testEnclosingBoundingBoxAsPolygon() {
-        val doc = IdfXml.parse(AtomTestHelpers.DATASET_IDF)
-        // west=5.5, east=6.5, south=49.5, north=50.5 -> 10 polygon values
-        assertEquals(
-            listOf(49.5, 5.5, 50.5, 5.5, 50.5, 6.5, 49.5, 6.5, 49.5, 5.5),
-            IdfUtils.getEnclosingBoundingBoxAsPolygon(doc),
-        )
+    fun testIndexDocumentFields() {
+        val doc = IndexDocument(AtomTestHelpers.DATASET_SOURCE)
+
+        assertEquals("dataset-uuid-1", doc.id)
+        assertEquals("Test Dataset", doc.title)
+        assertEquals(listOf(5.5, 49.5, 6.5, 50.5), doc.enclosingBbox())
+        assertEquals(1, doc.downloadReferences().size)
+        assertEquals("dataset@example.org", doc.contactValue(doc.contact("pointOfContact"), "email"))
     }
 
     @Test

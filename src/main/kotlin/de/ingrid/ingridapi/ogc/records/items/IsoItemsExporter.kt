@@ -9,26 +9,8 @@ import io.ktor.server.application.ApplicationCall
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondText
 import kotlinx.serialization.json.JsonObject
-import java.io.StringReader
-import java.io.StringWriter
-import javax.xml.transform.OutputKeys
-import javax.xml.transform.TransformerFactory
-import javax.xml.transform.stream.StreamResult
-import javax.xml.transform.stream.StreamSource
 
 class IsoItemsExporter : ItemsExporter {
-    internal fun transformIdfToIso(idf: String): String {
-        val transformerFactory = TransformerFactory.newInstance()
-        val xslStream = this::class.java.classLoader.getResourceAsStream("idf_1_0_0_to_iso_metadata.xsl")
-        val transformer = transformerFactory.newTransformer(StreamSource(xslStream))
-        transformer.setOutputProperty(OutputKeys.OMIT_XML_DECLARATION, "yes")
-
-        val reader = StringReader(idf)
-        val writer = StringWriter()
-        transformer.transform(StreamSource(reader), StreamResult(writer))
-        return writer.toString()
-    }
-
     override suspend fun respond(
         call: ApplicationCall,
         featureCollection: FeatureCollection,
@@ -37,19 +19,18 @@ class IsoItemsExporter : ItemsExporter {
         offset: Int,
         bbox: String?,
     ) {
-        // Convert each hit's idf to ISO and return an aggregated XML document
+        // Return each stored ISO document in an aggregated XML document.
         val transformed =
             searchResponse
                 ?.hits
                 ?.hits
                 ?.mapNotNull { hit ->
-                    val idf = hit.source?.get("idf").asSafeString()
-                    if (idf.isBlank()) return@mapNotNull null
-                    try {
-                        transformIdfToIso(idf)
-                    } catch (_: Exception) {
-                        null
-                    }
+                    val iso =
+                        hit.source
+                            ?.get("exports")
+                            ?.let { (it as? JsonObject)?.get("iso") }
+                            .asSafeString()
+                    if (iso.isBlank()) null else stripXmlDeclaration(iso)
                 } ?: emptyList()
 
         val xml =
@@ -72,18 +53,14 @@ class IsoItemsExporter : ItemsExporter {
             return
         }
 
-        val idf = record["idf"].asSafeString()
-        if (idf.isBlank()) {
+        val iso = record["exports"]?.let { (it as? JsonObject)?.get("iso") }.asSafeString()
+        if (iso.isBlank()) {
             call.respond(HttpStatusCode.NotFound)
             return
         }
 
-        try {
-            val resultXml = transformIdfToIso(idf)
-            call.respondText(resultXml, ContentType.Application.Xml)
-        } catch (e: Exception) {
-            // If transformation fails, the record is not available in this format
-            call.respond(HttpStatusCode.NotAcceptable, "Record not available in ISO format: ${e.message}")
-        }
+        call.respondText(iso, ContentType.Application.Xml)
     }
+
+    internal fun stripXmlDeclaration(xml: String): String = xml.replaceFirst(Regex("^\\s*<\\?xml[^?]*\\?>\\s*"), "")
 }

@@ -1,0 +1,110 @@
+{
+  "id": "dataset-1",
+  "title": "Dataset title",
+  "description": "Dataset abstract",
+  "metadata": {
+    "language": "de",
+    "issued": "2024-01-15",
+    "modified": "2024-02-25",
+    "created": "2024-01-01",
+    "datasource": {
+      "name": "Test catalog"
+    }
+  },
+  "ingrid": {
+    "document_type": "InGridGeoDataset",
+    "datasource_identifier": "citation-id-1",
+    "licenses": [
+      {
+        "type": "useConstraints",
+        "items": [
+          {
+            "name": "cc-by"
+          }
+        ]
+      }
+    ],
+    "conformance_result": [
+      {
+        "title": "INSPIRE data specification"
+      }
+    ],
+    "lineage": {
+      "statement": "Dataset lineage"
+    },
+    "spatial_resolution_scale": {
+      "resolution_ground": "10 m"
+    }
+  },
+  "temporal": {
+    "maintenance_frequency": "annually",
+    "data_temporal": [
+      {
+        "date_type": "publication",
+        "date": "2024-01-15"
+      },
+      {
+        "date_type": "revision",
+        "date": "2024-02-25"
+      },
+      {
+        "date_range": {
+          "lte": "2023-12-31"
+        }
+      }
+    ]
+  },
+  "contacts": [
+    {
+      "role": "publisher",
+      "name": "Publishing Agency"
+    },
+    {
+      "role": "pointOfContact",
+      "name": "Dataset Contact",
+      "communications": [
+        {
+          "type": "email",
+          "value": "contact@example.org"
+        }
+      ]
+    }
+  ],
+  "references": [
+    {
+      "type": "Download of data",
+      "type_ref_uri": "https://registry.example.org/codelist/2000/9990",
+      "title": "Dataset CSV",
+      "url": "/documents/dataset.csv"
+    }
+  ],
+  "spatials": [
+    {
+      "bbox": [
+        6.0,
+        50.0,
+        7.0,
+        51.0
+      ]
+    }
+  ],
+  "keywords": [
+    {
+      "term": "Water quality",
+      "source": "free"
+    },
+    {
+      "term": "Environment",
+      "id": "envi",
+      "source": "data-theme"
+    },
+    {
+      "term": "High-value data",
+      "id": "https://data.europa.eu/bna/c_123",
+      "source": "hvd"
+    }
+  ],
+  "crs": [
+    "EPSG:4326"
+  ]
+}

@@ -40,9 +40,14 @@ class OgcRecordsGeoDcatTest {
                     mapOf(
                         "title" to JsonPrimitive("Test Title"),
                         "description" to JsonPrimitive("Test Description"),
-                        "obj_uuid" to JsonPrimitive("test-uuid-123"),
-                        "created" to JsonPrimitive("2023-01-01"),
-                        "modified" to JsonPrimitive("2023-06-23"),
+                        "id" to JsonPrimitive("test-uuid-123"),
+                        "metadata" to
+                            JsonObject(
+                                mapOf(
+                                    "created" to JsonPrimitive("2023-01-01"),
+                                    "modified" to JsonPrimitive("2023-06-23"),
+                                ),
+                            ),
                     ),
                 )
             val storedRdf =
@@ -52,10 +57,16 @@ class OgcRecordsGeoDcatTest {
             coEvery { esService.getIndexDocument("test-collection", "record-1") } returns recordJson
             coEvery {
                 esService.getIndexDocument("test-collection", "stored-record")
-            } returns JsonObject(mapOf("rdf" to JsonPrimitive(storedRdf)))
+            } returns JsonObject(mapOf("exports" to JsonObject(mapOf("rdf" to JsonPrimitive(storedRdf)))))
             coEvery {
                 esService.getIndexDocument("test-collection", "malformed-rdf")
-            } returns JsonObject(mapOf("title" to JsonPrimitive("Fallback title"), "rdf" to JsonPrimitive("<rdf:RDF>")))
+            } returns
+                JsonObject(
+                    mapOf(
+                        "title" to JsonPrimitive("Fallback title"),
+                        "exports" to JsonObject(mapOf("rdf" to JsonPrimitive("<rdf:RDF>"))),
+                    ),
+                )
 
             client.get("/ogc/records/collections/test-collection/items/record-1?f=geodcat").apply {
                 val body = bodyAsText()
@@ -63,7 +74,9 @@ class OgcRecordsGeoDcatTest {
                 assertTrue(body.contains("xmlns:dcat=\"http://www.w3.org/ns/dcat#\""), "Should contain DCAT namespace")
                 assertTrue(body.contains("xmlns:dct=\"http://purl.org/dc/terms/\""), "Should contain DCTerms namespace")
                 assertTrue(
-                    body.contains("rdf:about=\"http://localhost/ogc/records/collections/test-collection/items/record-1\""),
+                    body.contains(
+                        "rdf:about=\"http://localhost/ogc/records/collections/test-collection/items/record-1\"",
+                    ),
                     "Should contain about URI",
                 )
                 assertTrue(body.contains("<dct:title>Test Title</dct:title>"), "Should contain title")
@@ -79,7 +92,10 @@ class OgcRecordsGeoDcatTest {
                 assertTrue(body.contains("MU_Niedersachsen"), "Should contain the configured catalog publisher")
                 assertTrue(!body.contains("hydra:"), "Single-item output should not contain Hydra paging metadata")
                 assertTrue(body.contains("<dct:title>NUMIS</dct:title>"), "Should contain the configured catalog title")
-                assertTrue(body.contains("https://numis.niedersachsen.de"), "Should contain the configured publisher URL")
+                assertTrue(
+                    body.contains("https://numis.niedersachsen.de"),
+                    "Should contain the configured publisher URL",
+                )
                 assertTrue(
                     body.contains("Das niedersächsiche Umweltportal"),
                     "Should contain the configured catalog description",
@@ -94,13 +110,25 @@ class OgcRecordsGeoDcatTest {
 
             val storedResponse = client.get("/ogc/records/collections/test-collection/items/stored-record?f=geodcat")
             assertEquals(HttpStatusCode.OK, storedResponse.status)
-            assertEquals(storedRdf.trimStart(), storedResponse.bodyAsText(), "A valid stored RDF document should be returned after leading whitespace is removed")
+            assertEquals(
+                storedRdf.trimStart(),
+                storedResponse.bodyAsText(),
+                "A valid stored RDF document should be returned after leading whitespace is removed",
+            )
 
             val malformedResponse = client.get("/ogc/records/collections/test-collection/items/malformed-rdf?f=geodcat")
             val malformedBody = malformedResponse.bodyAsText()
-            assertEquals(HttpStatusCode.OK, malformedResponse.status, "Malformed stored RDF should fall back to generation")
+            assertEquals(
+                HttpStatusCode.OK,
+                malformedResponse.status,
+                "Malformed stored RDF should fall back to generation",
+            )
             assertTrue(malformedBody.contains("<dct:title>Fallback title</dct:title>"))
-            assertTrue(malformedBody.contains("rdf:about=\"http://localhost/ogc/records/collections/test-collection/items/malformed-rdf\""))
+            assertTrue(
+                malformedBody.contains(
+                    "rdf:about=\"http://localhost/ogc/records/collections/test-collection/items/malformed-rdf\"",
+                ),
+            )
         }
 
     @Test
@@ -134,7 +162,11 @@ class OgcRecordsGeoDcatTest {
                         "_index": "test-index",
                         "_id": "record-1",
                         "_score": 1.0,
-                        "_source": { "title": "Title 1", "description": "Desc 1", "rdf": ${JsonPrimitive(storedRdf)} },
+                        "_source": { "title": "Title 1", "description": "Desc 1", "exports": { "rdf": ${
+                    JsonPrimitive(
+                        storedRdf,
+                    )
+                } } },
                         "fields": {},
                         "sort": [],
                         "inner_hits": {},
@@ -181,10 +213,19 @@ class OgcRecordsGeoDcatTest {
             client.get("/ogc/records/collections/test-collection/items?f=geodcat").apply {
                 val body = bodyAsText()
                 assertEquals(HttpStatusCode.OK, status, "Status should be OK. Body: $body")
-                assertTrue(!body.contains("<dct:title>Title 1</dct:title>"), "Stored RDF should take precedence over generated metadata")
+                assertTrue(
+                    !body.contains("<dct:title>Title 1</dct:title>"),
+                    "Stored RDF should take precedence over generated metadata",
+                )
                 assertTrue(body.contains("<dct:title>Title 2</dct:title>"), "Should contain Title 2")
-                assertTrue(body.contains("https://data.example.org/dataset/1"), "Should contain the stored dataset subject and catalog link")
-                assertTrue(body.contains("<dct:title>Stored collection title</dct:title>"), "Should contain the stored dataset metadata")
+                assertTrue(
+                    body.contains("https://data.example.org/dataset/1"),
+                    "Should contain the stored dataset subject and catalog link",
+                )
+                assertTrue(
+                    body.contains("<dct:title>Stored collection title</dct:title>"),
+                    "Should contain the stored dataset metadata",
+                )
                 val rdfModel = ModelFactory.createDefaultModel().read(StringReader(body), "http://localhost", "RDF/XML")
                 assertTrue(
                     rdfModel.contains(
@@ -195,12 +236,16 @@ class OgcRecordsGeoDcatTest {
                     "The catalog should link to the stored dataset URI",
                 )
                 assertTrue(
-                    body.contains("rdf:about=\"http://localhost/ogc/records/collections/test-collection/items/record-2\""),
+                    body.contains(
+                        "rdf:about=\"http://localhost/ogc/records/collections/test-collection/items/record-2\"",
+                    ),
                     "Should contain record-2 URI",
                 )
                 assertTrue(body.contains("hydra:PagedCollection"), "Should contain a Hydra paged collection")
                 assertTrue(
-                    body.contains("rdf:about=\"http://localhost/ogc/records/collections/test-collection/items?limit=10&amp;offset=0&amp;f=geodcat\""),
+                    body.contains(
+                        "rdf:about=\"http://localhost/ogc/records/collections/test-collection/items?limit=10&amp;offset=0&amp;f=geodcat\"",
+                    ),
                     "Should identify the current collection page",
                 )
                 assertTrue(
@@ -211,11 +256,14 @@ class OgcRecordsGeoDcatTest {
                 assertTrue(!body.contains("<hydra:nextPage"), "The final page should not have a next link")
 
                 val nextPageBody =
-                    client.get("/ogc/records/collections/test-collection/items?f=geodcat&limit=1")
+                    client
+                        .get("/ogc/records/collections/test-collection/items?f=geodcat&limit=1")
                         .bodyAsText()
                 assertTrue(nextPageBody.contains("<hydra:nextPage"), "A next page should be available with limit 1")
                 assertTrue(
-                    nextPageBody.contains("rdf:resource=\"http://localhost/ogc/records/collections/test-collection/items?limit=1&amp;offset=1&amp;f=geodcat\""),
+                    nextPageBody.contains(
+                        "rdf:resource=\"http://localhost/ogc/records/collections/test-collection/items?limit=1&amp;offset=1&amp;f=geodcat\"",
+                    ),
                     "The next page link should point to offset 1",
                 )
             }

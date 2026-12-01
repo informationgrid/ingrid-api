@@ -13,8 +13,6 @@ import io.ktor.client.request.get
 import io.ktor.client.request.post
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
-import io.ktor.server.application.install
-import io.ktor.server.plugins.di.DI
 import io.ktor.server.plugins.di.dependencies
 import io.ktor.server.plugins.di.provide
 import io.ktor.server.testing.ApplicationTestBuilder
@@ -27,6 +25,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlin.test.Ignore
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class RoutesKtTest {
     @Ignore
@@ -54,13 +53,11 @@ class RoutesKtTest {
             "hits": [
               {
                 "_source": {
-                  "dataSourceName": "ds name",
-                  "partner": [
-                    "he"
-                  ],
-                  "datatype": [
-                    "www"
-                  ]
+                  "metadata": {
+                    "datasource": { "name": "ds name" },
+                    "partner": "he",
+                    "data_type": "www"
+                  }
                 } } ] } } } ] } }""",
                 )
 
@@ -94,9 +91,9 @@ class RoutesKtTest {
                                 "_type": "folder",
                                 "_id": "1",
                                 "_source": {
+                                  "id": "1",
                                   "title": "doc1",
-                                  "t01_object.obj_class": "0",
-                                  "isfolder": "false"
+                                  "ingrid": { "document_type": "InGridGeoDataset" }
                                 }
                               }
                             ]
@@ -106,8 +103,43 @@ class RoutesKtTest {
                 assertEquals(HttpStatusCode.OK, status)
                 val result = body<List<ResponseHierarchy>>()
                 assertEquals(1, result.size)
-                assertEquals(listOf(ResponseHierarchy("1", "doc1", "0", false, false)), result)
+                assertEquals(listOf(ResponseHierarchy("1", "doc1", "InGridGeoDataset", false, false)), result)
             }
+        }
+
+    @Test
+    fun testGetPortalCatalogsIdHierarchyWithChildren() =
+        appWrapper { client, esMock ->
+            val queries = mutableListOf<String>()
+            coEvery { esMock.search(capture(queries)) } returnsMany
+                listOf(
+                    createSearchResult(
+                        """
+                        [
+                          { "_id": "es-1", "_source": { "id": "parent-1", "title": "Parent", "ingrid": { "document_type": "InGridGeoDataset", "parent_identifier": "root" } } },
+                          { "_id": "es-2", "_source": { "id": "leaf-1", "title": "Leaf", "ingrid": { "document_type": "InGridGeoService", "parent_identifier": "root" } } }
+                        ]
+                        """,
+                    ),
+                    createSearchResult(
+                        "[]",
+                        """{ "children": { "buckets": [ { "key": "parent-1", "doc_count": 2 } ] } }""",
+                    ),
+                )
+
+            client.get("/portal/catalogs/test-catalog/hierarchy?parent=root").apply {
+                assertEquals(HttpStatusCode.OK, status)
+                assertEquals(
+                    listOf(
+                        ResponseHierarchy("parent-1", "Parent", "InGridGeoDataset", true, false),
+                        ResponseHierarchy("leaf-1", "Leaf", "InGridGeoService", false, false),
+                    ),
+                    body<List<ResponseHierarchy>>(),
+                )
+            }
+            assertEquals(2, queries.size)
+            assertTrue(queries[0].contains("\"ingrid.parent_identifier\": \"root\""))
+            assertTrue(queries[1].contains("\"parent-1\",\"leaf-1\""))
         }
 
     private fun appWrapper(block: suspend ApplicationTestBuilder.(HttpClient, ElasticsearchService) -> Unit) =

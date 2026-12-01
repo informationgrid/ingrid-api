@@ -1,17 +1,14 @@
 package de.ingrid.ingridapi.portal.services
 
+import de.ingrid.ingridapi.core.services.IndexDocument
 import de.ingrid.ingridapi.core.services.SearchResult
 import de.ingrid.ingridapi.portal.model.Catalog
 import de.ingrid.ingridapi.portal.model.CatalogsResult
-import de.ingrid.ingridapi.portal.model.HitSource
 import de.ingrid.ingridapi.portal.model.JsonResponse
 import de.ingrid.ingridapi.portal.model.ResponseHierarchy
-import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -31,53 +28,47 @@ class CatalogService {
         val source = json.getSource()
         val name = source?.collectionName ?: "???"
         val partner = source?.getPartner() ?: emptyList()
-        val isAddress = source?.getDatatype()?.any { it == "address" } ?: false
-        val isMetadata = source?.getDatatype()?.any { it == "dsc_ecs" || it == "dsc_ecs_address" } ?: false
+        // TODO: The new index schema contains no address documents; confirm whether the
+        //  isAddress flag can be removed from the portal API.
+        val isAddress = false
+        // TODO: Confirm which metadata.data_type values mark a metadata catalog (formerly
+        //  datatype dsc_ecs/dsc_ecs_address).
+        val isMetadata = source?.getDatatype()?.any { it.equals("INGRID", ignoreCase = true) } ?: false
         return Catalog(id, name, partner, isAddress, isMetadata)
     }
 
-    @OptIn(ExperimentalSerializationApi::class)
-    fun convertCatalogHierarchyResponse(response: SearchResult): List<ResponseHierarchy> {
-        val json = Json { ignoreUnknownKeys = true }
+    /** Returns the ids of the hierarchy hits, used to look up which of them have children. */
+    fun hierarchyIds(response: SearchResult): List<String> = response.hits.mapNotNull { hierarchyId(it.jsonObject) }
+
+    fun convertCatalogHierarchyResponse(
+        response: SearchResult,
+        childrenCount: SearchResult? = null,
+    ): List<ResponseHierarchy> {
+        val parentsWithChildren =
+            childrenCount
+                ?.getAggregationBuckets("children")
+                ?.mapNotNull { bucket -> bucket.jsonObject["key"]?.jsonPrimitive?.content }
+                ?.toSet()
+                ?: emptySet()
+
         return response.hits.map {
-            val source = it.jsonObject["_source"]!!
-            val hit = json.decodeFromJsonElement<HitSource>(source)
-            val hasChildren = determineHasChildren(hit, source)
-            val isAddress = hit.getDatatype().any { datatype -> datatype == "address" }
+            val hit = it.jsonObject
+            val source = hit["_source"] as? JsonObject ?: JsonObject(emptyMap())
+            val document = IndexDocument(source)
+            val uuid = hierarchyId(hit) ?: "?"
             ResponseHierarchy(
-                it.jsonObject["_id"]?.jsonPrimitive?.content ?: "?",
-                hit.getTitle(),
-                (if (isAddress) hit.getAddressTypeDatatype() else hit.docType) ?: "?",
-                hasChildren,
-                isAddress,
+                uuid,
+                document.title ?: uuid,
+                // TODO: docType changed from the obj_class code to ingrid.document_type
+                //  (e.g. InGridGeoDataset); confirm the portal clients accept these values.
+                document.string("ingrid.document_type") ?: "?",
+                uuid in parentsWithChildren,
+                false,
             )
         }
     }
 
-    @OptIn(ExperimentalSerializationApi::class)
-    private fun determineHasChildren(
-        hit: HitSource,
-        it: JsonElement,
-    ): Boolean {
-        val hasObjectChildren = countItemsPrimitiveOrArray(it, "children.object_node.obj_uuid") > 0
-        val hasAddressChildren = countItemsPrimitiveOrArray(it, "children.address_node.addr_uuid") > 0
-
-        return hit.isFolder ?: false ||
-            hasObjectChildren ||
-            hasAddressChildren
-    }
-
-    private fun countItemsPrimitiveOrArray(
-        json: JsonElement,
-        field: String,
-    ): Int {
-        val element: JsonElement = json.jsonObject[field] ?: return 0
-        return if (element is JsonArray) {
-            element.jsonArray.size
-        } else if (element.jsonPrimitive.content.isNotEmpty()) {
-            1
-        } else {
-            0
-        }
-    }
+    private fun hierarchyId(hit: JsonObject): String? =
+        (hit["_source"] as? JsonObject)?.let { IndexDocument(it).id }
+            ?: hit["_id"]?.jsonPrimitive?.content
 }

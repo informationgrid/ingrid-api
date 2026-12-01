@@ -2,14 +2,17 @@ package de.ingrid.ingridapi.ogc.records.items
 
 import com.jillesvangurp.ktsearch.SearchResponse
 import com.jillesvangurp.ktsearch.total
+import de.ingrid.ingridapi.core.services.IndexDocument
 import de.ingrid.ingridapi.core.services.asSafeString
 import de.ingrid.ingridapi.ogc.records.FeatureCollection
 import de.ingrid.ingridapi.ogc.records.Link
 import de.ingrid.ingridapi.ogc.records.export.HtmlTemplateUtils
 import de.ingrid.ingridapi.ogc.records.export.HtmlTemplateUtils.escapeHtml
-import io.ktor.http.*
-import io.ktor.server.application.*
-import io.ktor.server.response.*
+import io.ktor.http.ContentType
+import io.ktor.http.HttpStatusCode
+import io.ktor.server.application.ApplicationCall
+import io.ktor.server.response.respond
+import io.ktor.server.response.respondText
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlin.math.min
@@ -49,9 +52,10 @@ class HtmlItemsExporter : ItemsExporter {
                 )
                 searchResponse?.hits?.hits?.forEach {
                     val id = it.id
-                    val title = it.source!!["title"].asSafeString().ifEmpty { id }
+                    val source = it.source
+                    val title = source?.get("title").asSafeString().ifEmpty { id }
                     val description =
-                        it.source?.get("description")?.asSafeString() ?: it.source?.get("summary").asSafeString()
+                        source?.get("description")?.asSafeString() ?: source?.get("summary").asSafeString()
                     append("<tr>")
                     append("<td><a href=\"$root/ogc/records/collections/")
                         .append(escapeHtml(featureCollection.name))
@@ -111,13 +115,12 @@ class HtmlItemsExporter : ItemsExporter {
             call.respond(HttpStatusCode.NotFound)
             return
         }
-        val title = record["title"].asSafeString()
-        val description = record["description"]?.asSafeString() ?: record["summary"]?.asSafeString() ?: ""
-        val uuid =
-            record["obj_uuid"]?.asSafeString()?.ifEmpty { record["addr_uuid"]?.asSafeString() }?.ifEmpty { recordId }
-                ?: recordId
-        val created = record["created"]?.asSafeString() ?: ""
-        val modified = record["modified"]?.asSafeString() ?: ""
+        val indexDocument = IndexDocument(record)
+        val title = indexDocument.title.orEmpty()
+        val description = indexDocument.description.orEmpty()
+        val uuid = indexDocument.id ?: recordId
+        val created = indexDocument.string("metadata.created").orEmpty()
+        val modified = indexDocument.string("metadata.modified").orEmpty()
 
         val content =
             buildString {
@@ -136,7 +139,7 @@ class HtmlItemsExporter : ItemsExporter {
                     <div id="map"></div>
                     <script>
                       var geometries = ${
-                        (record["spatial"] as JsonObject?)?.get("geometries")?.toString() ?: "null"
+                        JsonArray(indexDocument.geometries())
                     };
                       if (geometries && geometries.length > 0) {
                           var map = L.map('map');

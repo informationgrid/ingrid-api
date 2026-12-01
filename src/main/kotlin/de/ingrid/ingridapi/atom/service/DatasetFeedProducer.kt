@@ -6,14 +6,17 @@ import de.ingrid.ingridapi.atom.model.AtomLink
 import de.ingrid.ingridapi.atom.model.DatasetFeed
 import de.ingrid.ingridapi.atom.model.DatasetFeedEntry
 import de.ingrid.ingridapi.config.AppConfig
+import de.ingrid.ingridapi.core.services.IndexDocument
+import de.ingrid.ingridapi.core.services.asSafeString
 import io.github.oshai.kotlinlogging.KotlinLogging.logger
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import org.w3c.dom.Document
 import org.w3c.dom.Element
-import org.w3c.dom.Node
 
 /**
  * Produces the dataset feed (the Atom feed describing the downloadable files of a dataset).
@@ -32,17 +35,6 @@ class DatasetFeedProducer(
 ) {
     private val log = logger {}
 
-    /** XPath of the download links inside an IDF document. */
-    private val downloadLinkXPath =
-        "//gmd:transferOptions/gmd:MD_DigitalTransferOptions/gmd:onLine[" +
-            ".//gmd:function/gmd:CI_OnLineFunctionCode/@codeListValue='Download of data' or " +
-            ".//gmd:function/gmd:CI_OnLineFunctionCode/@codeListValue='download' or " +
-            ".//gmd:function/gmd:CI_OnLineFunctionCode/@codeListValue='Datendownload']"
-
-    /** XPath of the system identifiers (reference systems) inside an IDF document. */
-    private val systemIdentifierXPath =
-        "//gmd:referenceSystemInfo/gmd:MD_ReferenceSystem/gmd:referenceSystemIdentifier/gmd:RS_Identifier"
-
     private val httpClient =
         HttpClient {
             install(HttpTimeout) {
@@ -60,7 +52,7 @@ class DatasetFeedProducer(
 
         val doc = findDatasetFeedDocument(request) ?: return null
 
-        val uuid = IdfXml.getString(doc, "//gmd:fileIdentifier/gco:CharacterString")
+        val uuid = doc.id
         val selfHref = urlBuilder.datasetFeed(request.serviceFeedUuid, uuid.orEmpty())
 
         val describedBy =
@@ -75,12 +67,8 @@ class DatasetFeedProducer(
         val datasetFeed =
             DatasetFeed(
                 uuid = uuid,
-                title =
-                    IdfXml.getString(
-                        doc,
-                        "//gmd:identificationInfo//gmd:citation/gmd:CI_Citation/gmd:title/gco:CharacterString",
-                    ),
-                subTitle = IdfXml.getString(doc, "//gmd:identificationInfo//gmd:abstract/gco:CharacterString"),
+                title = doc.title,
+                subTitle = doc.description,
                 selfReferencingLink =
                     AtomUrlBuilder.feedLink(
                         href = selfHref,
@@ -95,8 +83,7 @@ class DatasetFeedProducer(
                     ),
                 identifier = selfHref,
                 rights = extractUseLimitations(doc),
-                updated =
-                    IdfXml.getString(doc, "//gmd:dateStamp/gco:DateTime | //gmd:dateStamp/gco:Date[not(../gco:DateTime)]"),
+                updated = doc.string("metadata.modified"),
                 author = extractAuthor(doc),
                 entries = produceDatasetEntries(doc),
             )
@@ -118,13 +105,13 @@ class DatasetFeedProducer(
     }
 
     /**
-     * Finds the IDF document of the requested dataset.
+     * Finds the index document of the requested dataset.
      *
      * This is the migration of `DatasetFeedFactory.getDatasetFeedDocument`, without the external
      * CSW GetRecordById support: when the `datasetUuid` parameter is a GetRecordById URL, the
      * dataset is reported as not found.
      */
-    private suspend fun findDatasetFeedDocument(request: DatasetFeedRequest): Document? {
+    private suspend fun findDatasetFeedDocument(request: DatasetFeedRequest): IndexDocument? {
         val datasetUuid = request.datasetFeedUuid
         if (datasetUuid != null && datasetUuid.lowercase().contains("request=getrecordbyid")) {
             log.warn { "External CSW GetRecordById URLs are not supported, ignoring dataset: $datasetUuid" }
@@ -154,46 +141,27 @@ class DatasetFeedProducer(
      * Extracts the use limitations of a metadata document (the rights of the dataset feed).
      * Only useLimitations are used and other restrictions are ignored (REDMINE-348).
      */
-    private fun extractUseLimitations(doc: Document): String {
-        val resourceConstraints = IdfXml.getNodeList(doc, "//gmd:identificationInfo/*/gmd:resourceConstraints") ?: return ""
-        val rights = StringBuilder()
-        for (i in 0 until resourceConstraints.length) {
-            val useLimitation =
-                IdfXml.getString(resourceConstraints.item(i), "*/gmd:useLimitation/gco:CharacterString")
-            if (!useLimitation.isNullOrEmpty()) {
-                if (rights.isNotEmpty()) rights.append("; ")
-                rights.append(useLimitation)
-            }
-        }
-        return rights.toString()
-    }
+    private fun extractUseLimitations(doc: IndexDocument): String =
+        licenseValues(doc, "useLimitations").joinToString("; ")
 
-    private fun extractAuthor(doc: Document): AtomAuthor =
-        AtomAuthor(
-            name =
-                IdfXml.getString(
-                    doc,
-                    "//gmd:identificationInfo//gmd:pointOfContact//gmd:organisationName/gco:CharacterString",
-                ),
-            email =
-                IdfXml.getString(
-                    doc,
-                    "//gmd:identificationInfo//gmd:pointOfContact//gmd:contactInfo/gmd:CI_Contact/gmd:address/gmd:CI_Address/gmd:electronicMailAddress/gco:CharacterString",
-                ),
+    private fun extractAuthor(doc: IndexDocument): AtomAuthor {
+        val contact = doc.contact("pointOfContact")
+        return AtomAuthor(
+            name = contact?.get("name").asSafeString().takeIf(String::isNotBlank),
+            email = doc.contactValue(contact, "email"),
         )
+    }
 
     /**
      * Produces the dataset feed entries from the download links of the metadata document.
      *
      * This is the migration of `DefaultDatasetFeedEntryProducer.produce`.
      */
-    internal suspend fun produceDatasetEntries(doc: Document): List<DatasetFeedEntry> {
+    internal suspend fun produceDatasetEntries(doc: IndexDocument): List<DatasetFeedEntry> {
         val results = mutableListOf<DatasetFeedEntry>()
-        val linkages = IdfXml.getNodeList(doc, downloadLinkXPath) ?: return results
-
-        for (i in 0 until linkages.length) {
-            val linkage = linkages.item(i) ?: continue
-            val url = IdfXml.getString(linkage, ".//gmd:linkage/gmd:URL") ?: continue
+        for (reference in doc.downloadReferences()) {
+            val url = reference["url"].asSafeString().takeIf(String::isNotBlank) ?: continue
+            val name = reference["title"].asSafeString().ifBlank { url }
             val type = MimeTypes.detect(url)
 
             if (type == "application/atom+xml") {
@@ -201,7 +169,7 @@ class DatasetFeedProducer(
                 results.addAll(produceEntriesByAtomOrXml(url))
             } else {
                 // produce a single entry by its type
-                results.add(produceEntry(url, type, linkage, doc))
+                results.add(produceEntry(url, type, name, doc))
             }
         }
         return results
@@ -211,12 +179,9 @@ class DatasetFeedProducer(
     private fun produceEntry(
         url: String,
         type: String,
-        linkage: Node,
-        doc: Document,
+        name: String,
+        doc: IndexDocument,
     ): DatasetFeedEntry {
-        // set link title
-        val name = IdfXml.getString(linkage, ".//gmd:name//gco:CharacterString") ?: url
-
         val entry =
             DatasetFeedEntry(
                 title = name,
@@ -238,22 +203,24 @@ class DatasetFeedProducer(
     }
 
     /** Extracts the reference systems of the document as categories. */
-    private fun extractCategories(doc: Document): List<AtomCategory> {
-        val nodes = IdfXml.getNodeList(doc, systemIdentifierXPath) ?: return emptyList()
-        val categories = mutableListOf<AtomCategory>()
-        for (i in 0 until nodes.length) {
-            val node = nodes.item(i)
-            val refSystemCode = IdfXml.getString(node, "gmd:code/gco:CharacterString|gmd:code/gmx:Anchor")
-            val epsgNumber = extractEpsgCodeNumber(refSystemCode)
-            categories.add(
-                AtomCategory(
-                    term = if (epsgNumber != null) "EPSG:$epsgNumber" else IdfXml.getString(node, "gmd:codeSpace/gco:CharacterString"),
-                    label = refSystemCode,
-                ),
-            )
+    private fun extractCategories(doc: IndexDocument): List<AtomCategory> =
+        doc.strings("crs").map { crs ->
+            val epsgNumber = extractEpsgCodeNumber(crs)
+            AtomCategory(term = if (epsgNumber != null) "EPSG:$epsgNumber" else crs, label = crs)
         }
-        return categories
-    }
+
+    private fun licenseValues(
+        doc: IndexDocument,
+        licenseType: String,
+    ): List<String> =
+        doc
+            .objects("ingrid.licenses")
+            .filter { it["type"].asSafeString().equals(licenseType, ignoreCase = true) }
+            .flatMap { license ->
+                (license["items"] as? JsonArray).orEmpty().mapNotNull { item ->
+                    (item as? JsonObject)?.get("name")?.asSafeString()?.takeIf(String::isNotBlank)
+                }
+            }
 
     /**
      * The given url of an atom or xml document is recursively dissolved until the downloadable

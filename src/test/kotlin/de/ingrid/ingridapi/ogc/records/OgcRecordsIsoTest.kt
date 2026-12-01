@@ -1,6 +1,5 @@
 package de.ingrid.ingridapi.ogc.records
 
-import com.jillesvangurp.serializationext.toJsonElement
 import de.ingrid.ingridapi.core.services.ElasticsearchService
 import de.ingrid.ingridapi.ogc.records.services.RecordsService
 import de.ingrid.ingridapi.plugins.configureSerialization
@@ -15,7 +14,6 @@ import io.mockk.coEvery
 import io.mockk.mockk
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlin.test.Ignore
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -43,14 +41,7 @@ class OgcRecordsIsoTest {
             }
 
             coEvery { esService.getIndexDocument("test-collection", "record-1") } returns
-                JsonObject(
-                    mapOf(
-                        "idf" to
-                            """
-                            <idf:idfMdMetadata xmlns:idf="http://www.portalu.de/IDF/1.0" uuid="test-uuid" id="test-id"></idf:idfMdMetadata>
-                            """.trimIndent().toJsonElement()!!,
-                    ),
-                )
+                isoRecord("""<gmd:MD_Metadata xmlns:gmd="http://www.isotc211.org/2005/gmd" uuid="test-uuid"/>""")
             coEvery { esService.getIndexDocument("test-collection", "non-existent") } returns null
 
 //            println(esService.getIndexDocument("test-collection", "record-1"))
@@ -64,14 +55,12 @@ class OgcRecordsIsoTest {
                 assertEquals(HttpStatusCode.NotFound, status)
             }
 
-            // Test ISO format with transformation
-            val idfXml =
+            // Test ISO format from the stored ISO export
+            val isoXml =
                 """
-                <idf:idfMdMetadata xmlns:idf="http://www.portalu.de/IDF/1.0" uuid="test-uuid" id="test-id">
-                    <idf:idfResponsibleParty>
-                        <idf:individualName>John Doe</idf:individualName>
-                    </idf:idfResponsibleParty>
-                </idf:idfMdMetadata>
+                <gmd:MD_Metadata xmlns:gmd="http://www.isotc211.org/2005/gmd" uuid="test-uuid">
+                    <gmd:contact/>
+                </gmd:MD_Metadata>
                 """.trimIndent()
 
             coEvery {
@@ -79,7 +68,9 @@ class OgcRecordsIsoTest {
                     "test-collection",
                     "record-iso",
                 )
-            } returns JsonObject(mapOf("idf" to JsonPrimitive(idfXml)))
+            } returns isoRecord(isoXml)
+            coEvery { esService.getIndexDocument("test-collection", "record-without-iso") } returns
+                JsonObject(mapOf("title" to JsonPrimitive("No ISO")))
 
             client.get("/ogc/records/collections/test-collection/items/record-iso?format=iso").apply {
                 assertEquals(HttpStatusCode.OK, status)
@@ -87,5 +78,12 @@ class OgcRecordsIsoTest {
                 assertTrue(body.contains("<gmd:MD_Metadata"))
                 assertTrue(body.contains("uuid=\"test-uuid\""))
             }
+
+            // Test 404 for a record without ISO export
+            client.get("/ogc/records/collections/test-collection/items/record-without-iso?format=iso").apply {
+                assertEquals(HttpStatusCode.NotFound, status)
+            }
         }
+
+    private fun isoRecord(iso: String) = JsonObject(mapOf("exports" to JsonObject(mapOf("iso" to JsonPrimitive(iso)))))
 }

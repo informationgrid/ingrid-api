@@ -1,6 +1,9 @@
 package de.ingrid.ingridapi.atom.service
 
-import de.ingrid.ingridapi.core.services.asSafeString
+import org.w3c.dom.Document
+import org.w3c.dom.Node
+import org.w3c.dom.NodeList
+import org.xml.sax.InputSource
 import java.io.StringReader
 import javax.xml.XMLConstants
 import javax.xml.namespace.NamespaceContext
@@ -8,10 +11,6 @@ import javax.xml.parsers.DocumentBuilderFactory
 import javax.xml.xpath.XPath
 import javax.xml.xpath.XPathConstants
 import javax.xml.xpath.XPathFactory
-import org.w3c.dom.Document
-import org.w3c.dom.Node
-import org.w3c.dom.NodeList
-import org.xml.sax.InputSource
 
 /**
  * Escapes a value for the use inside XML text and attribute values.
@@ -45,7 +44,8 @@ internal fun extractEpsgCodeNumber(value: String?): String? {
  * Prepares a string to be a valid path segment.
  */
 internal fun encodeForPath(path: String?): String =
-    java.net.URLEncoder.encode(path.orEmpty(), Charsets.UTF_8)
+    java.net.URLEncoder
+        .encode(path.orEmpty(), Charsets.UTF_8)
         .replace("+", "%20")
 
 /** The namespace context of InGrid IDF documents. */
@@ -67,7 +67,10 @@ private object IdfNamespaceContext : NamespaceContext {
         namespaces.entries.firstOrNull { it.value == namespaceURI }?.key
 
     override fun getPrefixes(namespaceURI: String): Iterator<String> =
-        namespaces.entries.filter { it.value == namespaceURI }.map { it.key }.iterator()
+        namespaces.entries
+            .filter { it.value == namespaceURI }
+            .map { it.key }
+            .iterator()
 }
 
 /**
@@ -78,7 +81,6 @@ private object IdfNamespaceContext : NamespaceContext {
  * ATOM Download Service uses.
  */
 object IdfXml {
-
     private val xPathFactory: XPathFactory = XPathFactory.newInstance()
 
     /** Parses the given XML string into a namespace-aware DOM document (XXE-safe). */
@@ -144,8 +146,7 @@ object IdfXml {
             null
         }
 
-    private fun newXPath(): XPath =
-        xPathFactory.newXPath().apply { namespaceContext = IdfNamespaceContext }
+    private fun newXPath(): XPath = xPathFactory.newXPath().apply { namespaceContext = IdfNamespaceContext }
 
     private fun evaluateString(
         document: Document,
@@ -166,91 +167,4 @@ object IdfXml {
         } catch (_: Exception) {
             null
         }
-}
-
-/**
- * Helpers to extract spatial information and identifiers from IDF documents.
- *
- * This is the migration of `de.ingrid.iface.util.IdfUtils`.
- */
-object IdfUtils {
-
-    /** XPath of the record id inside an IDF document. */
-    private const val ID_XPATH = "idf:html/idf:body/idf:idfMdMetadata/gmd:fileIdentifier/gco:CharacterString"
-
-    /** Extracts the id from the idf document. */
-    fun getRecordId(document: Document): String? = IdfXml.getString(document, ID_XPATH)
-
-    /**
-     * Returns the largest BBOX of an IDF document as stated in `gmd:EX_GeographicBoundingBox`
-     * as a list of polygon values. The result contains 10 values describing the bbox as a
-     * polygon (south, west, north, west, north, east, south, east, south, west).
-     *
-     * In case the BBOX is just one point, the polygon only consists of 2 values
-     * (0 - longitude, 1 - latitude).
-     */
-    fun getEnclosingBoundingBoxAsPolygon(document: Document): List<Double> {
-        val bbox = getEnclosingBoundingBox(document)
-        return if (bbox[0] == bbox[1] && bbox[2] == bbox[3]) {
-            listOf(bbox[2], bbox[0])
-        } else {
-            listOf(
-                bbox[2], bbox[0],
-                bbox[3], bbox[0],
-                bbox[3], bbox[1],
-                bbox[2], bbox[1],
-                bbox[2], bbox[0],
-            )
-        }
-    }
-
-    /**
-     * Detects the largest BBOX of an IDF document as stated in `gmd:EX_GeographicBoundingBox`.
-     *
-     * @return An array of doubles where the values are: 0-west, 1-east, 2-south, 3-north
-     */
-    fun getEnclosingBoundingBox(document: Document): DoubleArray {
-        val west =
-            IdfXml.getStringList(
-                document,
-                "//gmd:identificationInfo//gmd:EX_Extent/gmd:geographicElement/gmd:EX_GeographicBoundingBox/gmd:westBoundLongitude/gco:Decimal",
-            )
-        val east =
-            IdfXml.getStringList(
-                document,
-                "//gmd:identificationInfo//gmd:EX_Extent/gmd:geographicElement/gmd:EX_GeographicBoundingBox/gmd:eastBoundLongitude/gco:Decimal",
-            )
-        val south =
-            IdfXml.getStringList(
-                document,
-                "//gmd:identificationInfo//gmd:EX_Extent/gmd:geographicElement/gmd:EX_GeographicBoundingBox/gmd:southBoundLatitude/gco:Decimal",
-            )
-        val north =
-            IdfXml.getStringList(
-                document,
-                "//gmd:identificationInfo//gmd:EX_Extent/gmd:geographicElement/gmd:EX_GeographicBoundingBox/gmd:northBoundLatitude/gco:Decimal",
-            )
-
-        var outerWest: Double? = null
-        var outerEast: Double? = null
-        var outerSouth: Double? = null
-        var outerNorth: Double? = null
-        for (i in west.indices) {
-            val w = west.getOrNull(i)?.toDoubleOrNull() ?: continue
-            outerWest = (outerWest ?: w).coerceAtMost(w)
-            val e = east.getOrNull(i)?.toDoubleOrNull() ?: continue
-            outerEast = (outerEast ?: e).coerceAtLeast(e)
-            val n = north.getOrNull(i)?.toDoubleOrNull() ?: continue
-            outerNorth = (outerNorth ?: n).coerceAtLeast(n)
-            val s = south.getOrNull(i)?.toDoubleOrNull() ?: continue
-            outerSouth = (outerSouth ?: s).coerceAtMost(s)
-        }
-
-        return doubleArrayOf(
-            outerWest ?: 0.0,
-            outerEast ?: 0.0,
-            outerSouth ?: 0.0,
-            outerNorth ?: 0.0,
-        )
-    }
 }

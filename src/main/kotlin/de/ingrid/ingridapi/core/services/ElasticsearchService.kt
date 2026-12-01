@@ -108,35 +108,18 @@ open class ElasticsearchService(
         return client.search(indices) {
             this.from = from
             this.resultSize = size
-            // Only datasets: either isfolder=false or no isfolder field at all
-            val notFolder =
-                bool {
-                    should(
-                        term("isfolder", "false"),
-                        bool {
-                            mustNot(existsQuery("isfolder"))
-                        },
-                    )
-                }
             query =
                 if (bbox != null && bbox.size >= 4) {
                     bool {
-                        must(
-                            matchAll(),
-                            notFolder,
-                        )
+                        must(matchAll())
                         filter(
-                            geoShapeEnvelope("spatial.geometries", bbox),
+                            geoShapeEnvelope("spatials.geometry", bbox),
                         )
                     }
                 } else {
-                    notFolder
+                    matchAll()
                 }
         }
-    }
-
-    private fun existsQuery(field: String): ESQuery = ESQuery("exists").apply {
-        put("field", field)
     }
 
     private fun geoShapeEnvelope(
@@ -246,8 +229,7 @@ open class ElasticsearchService(
             .mapValues { it.value.aliases.keys }
 
     /** Returns mapping and settings for all indices. */
-    suspend fun listIndicesConfig(): JsonObject =
-        client.getIndex("*")
+    suspend fun listIndicesConfig(): JsonObject = client.getIndex("*")
 
     /** Number of documents in the given index (or 0 if not available). */
     suspend fun countDocuments(index: String): Long =

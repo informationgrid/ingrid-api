@@ -1,11 +1,9 @@
 package de.ingrid.ingridapi.ogc.records.items
 
-import de.ingrid.ingridapi.atom.service.IdfXml
+import de.ingrid.ingridapi.core.services.IndexDocument
 import de.ingrid.ingridapi.core.services.asSafeString
 import io.github.oshai.kotlinlogging.KotlinLogging.logger
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -17,7 +15,6 @@ import org.apache.jena.rdf.model.Resource
 import org.apache.jena.vocabulary.DCTerms
 import org.apache.jena.vocabulary.RDF
 import org.apache.jena.vocabulary.RDFS
-import org.w3c.dom.Node
 import java.io.StringReader
 import java.net.URI
 import java.time.LocalDate
@@ -32,13 +29,20 @@ internal object GeoDcatMapper {
     fun emptyModel(): Model = createModel()
 
     internal fun storedRdf(record: JsonObject): String? =
-        when (val value = record["rdf"]) {
-            is JsonPrimitive -> value.takeIf { it.isString }?.contentOrNull?.let(::normalizeStoredRdf)
-            is JsonArray ->
+        when (val value = (record["exports"] as? JsonObject)?.get("rdf")) {
+            is JsonPrimitive -> {
+                value.takeIf { it.isString }?.contentOrNull?.let(::normalizeStoredRdf)
+            }
+
+            is JsonArray -> {
                 value.firstNotNullOfOrNull { element ->
                     (element as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull?.let(::normalizeStoredRdf)
                 }
-            else -> null
+            }
+
+            else -> {
+                null
+            }
         }
 
     private fun normalizeStoredRdf(rdf: String): String? =
@@ -140,19 +144,8 @@ internal object GeoDcatMapper {
         val model = createModel()
         val itemUri = "$baseUrl/ogc/records/collections/$catalogId/items/$recordId"
         val catalogUri = "$baseUrl/ogc/records/collections/$catalogId"
-        val idf =
-            record["idf"].asSafeString().takeIf(String::isNotBlank)?.let { xml ->
-                runCatching { IdfXml.parse(xml) }.getOrNull()
-            }
-        val isService =
-            first(
-                record,
-                idf,
-                "idf:html/idf:body/idf:idfMdMetadata/gmd:hierarchyLevel/gmd:MD_ScopeCode/@codeListValue",
-                "hierarchyLevel",
-                "obj_class",
-                "t01_object.obj_class",
-            )?.let { it.equals("service", true) || it == "3" } == true
+        val document = IndexDocument(record)
+        val isService = document.string("ingrid.document_type").equals("InGridGeoService", ignoreCase = true)
         val resource = model.createResource(itemUri)
         val resourceType =
             if (isService) {
@@ -168,28 +161,9 @@ internal object GeoDcatMapper {
             )
         }
 
-        val title =
-            first(
-                record,
-                idf,
-                "idf:html/idf:body/idf:idfMdMetadata/gmd:identificationInfo/*/gmd:citation/gmd:CI_Citation/gmd:title/gco:CharacterString",
-                "title",
-            ) ?: recordId
-        val description =
-            first(
-                record,
-                idf,
-                "idf:html/idf:body/idf:idfMdMetadata/gmd:identificationInfo/*/gmd:abstract/gco:CharacterString",
-                "description",
-                "summary",
-            )
-        val language =
-            first(
-                record,
-                idf,
-                "idf:html/idf:body/idf:idfMdMetadata/gmd:language/gco:CharacterString",
-                "lang",
-            )
+        val title = document.title ?: recordId
+        val description = document.description
+        val language = document.string("metadata.language") ?: document.strings("language").firstOrNull()
         val languageTag = language?.takeIf(::isLanguageTag)
         val titleLiteral = languageTag?.let { model.createLiteral(title, it) } ?: model.createLiteral(title)
         resource.addProperty(DCTerms.title, titleLiteral)
@@ -198,214 +172,123 @@ internal object GeoDcatMapper {
             resource.addProperty(DCTerms.description, literal)
         }
 
-        val identifier =
-            first(
-                record,
-                idf,
-                "idf:html/idf:body/idf:idfMdMetadata/gmd:fileIdentifier/gco:CharacterString",
-                "obj_uuid",
-                "addr_uuid",
-            ) ?: recordId
+        val identifier = document.id ?: recordId
         resource.addProperty(DCTerms.identifier, identifier)
-        citationIdentifier(idf)?.let { code ->
+        document.string("ingrid.datasource_identifier")?.let { code ->
             val admsIdentifier = model.createResource()
             admsIdentifier.addProperty(RDF.type, model.createResource(GeoDcatVocabulary.ADMS + "Identifier"))
             admsIdentifier.addProperty(model.createProperty(GeoDcatVocabulary.SKOS + "notation"), code)
             resource.addProperty(model.createProperty(GeoDcatVocabulary.ADMS + "identifier"), admsIdentifier)
         }
 
-        val dateNodes =
-            nodes(
-                idf,
-                "idf:html/idf:body/idf:idfMdMetadata/gmd:identificationInfo/*/gmd:citation/gmd:CI_Citation/gmd:date/gmd:CI_Date",
-            )
-        dateNodes.forEach { dateNode ->
-            val dateType = IdfXml.getString(dateNode, "gmd:dateType/gmd:CI_DateTypeCode/@codeListValue").orEmpty()
-            val value =
-                IdfXml.getString(dateNode, "gmd:date/gco:Date")
-                    ?: IdfXml.getString(dateNode, "gmd:date/gco:DateTime")
-                    ?: return@forEach
-            typedDate(value)?.let { date ->
-                when (dateType.lowercase()) {
-                    "publication" -> resource.addProperty(DCTerms.issued, date)
-                    "revision" -> resource.addProperty(DCTerms.modified, date)
-                    "creation" -> resource.addProperty(DCTerms.created, date)
+        addMetadataDate(model, resource, DCTerms.issued, document.string("metadata.issued"))
+        addMetadataDate(model, resource, DCTerms.modified, document.string("metadata.modified"))
+        addMetadataDate(model, resource, DCTerms.created, document.string("metadata.created"))
+        document.objects("temporal.data_temporal").forEach { temporal ->
+            val dateType = temporal["date_type"].asSafeString().lowercase()
+            val dateProperty =
+                when (dateType) {
+                    "publication", "issued" -> DCTerms.issued
+                    "revision", "modified" -> DCTerms.modified
+                    "creation", "created" -> DCTerms.created
+                    else -> null
                 }
-            }
-        }
-        if (!resource.hasProperty(DCTerms.modified)) {
-            first(record, idf, "", "modified")?.let {
-                typedDate(it)?.let { date ->
-                    resource.addProperty(DCTerms.modified, date)
-                }
-            }
-        }
-        if (!resource.hasProperty(DCTerms.created)) {
-            first(record, idf, "", "created")?.let {
-                typedDate(it)?.let { date ->
-                    resource.addProperty(DCTerms.created, date)
-                }
-            }
+            val date = temporal["date"].asSafeString()
+            if (dateProperty != null && date.isNotBlank()) addMetadataDate(model, resource, dateProperty, date)
         }
 
-        addResourceType(model, resource, record, isService, idf)
+        addJsonResourceType(model, resource, document, isService)
         addLanguage(model, resource, language)
-        addKeywords(model, resource, record, idf)
-        addHvd(model, resource, record, idf)
-        addSpatial(model, resource, record, idf)
-        addTemporal(model, resource, idf)
-        addParties(model, resource, record, idf)
-        addAccessRights(model, resource, idf)
-        addMaintenanceFrequency(model, resource, record, idf)
-        addProvenance(model, resource, record, idf)
-        addConformity(model, resource, idf)
-        addSpatialResolution(model, resource, record, idf)
+        addJsonKeywords(model, resource, document)
+        addJsonSpatial(model, resource, document)
+        addJsonTemporal(model, resource, document)
+        addJsonParties(model, resource, document)
+        addJsonAccessRights(model, resource, document)
+        addJsonMaintenanceFrequency(model, resource, document)
+        addJsonProvenance(model, resource, document)
+        addJsonConformity(model, resource, document)
+        addJsonSpatialResolution(model, resource, document)
         addLandingPage(model, resource, itemUri)
-        addDistributions(model, resource, record, idf, baseUrl)
-        if (isService) addServiceProperties(model, resource, record, idf, itemUri, baseUrl)
-        addCatalog(model, catalogUri, catalogId, itemUri, resource, isService, language, record, idf, config)
+        addJsonDistributions(model, resource, document, baseUrl)
+        if (isService) addJsonServiceProperties(model, resource, document, itemUri, baseUrl)
+        addJsonCatalog(model, catalogUri, catalogId, itemUri, resource, isService, language, document, config)
         if (!resource.hasProperty(model.createProperty(GeoDcatVocabulary.DCAT + "theme"))) {
             resource.addProperty(RDFS.comment, TODO_THEME)
         }
         return model
     }
 
-    private fun createModel(): Model =
-        ModelFactory.createDefaultModel().apply {
-            setNsPrefix("dcat", GeoDcatVocabulary.DCAT)
-            setNsPrefix("dct", GeoDcatVocabulary.DCT)
-            setNsPrefix("dcatde", GeoDcatVocabulary.DCATDE)
-            setNsPrefix("dcatap", GeoDcatVocabulary.DCATAP)
-            setNsPrefix("geodcatap", GeoDcatVocabulary.GEODCATAP)
-            setNsPrefix("adms", GeoDcatVocabulary.ADMS)
-            setNsPrefix("foaf", GeoDcatVocabulary.FOAF)
-            setNsPrefix("vcard", GeoDcatVocabulary.VCARD)
-            setNsPrefix("locn", GeoDcatVocabulary.LOCN)
-            setNsPrefix("geo", GeoDcatVocabulary.GEO)
-            setNsPrefix("skos", GeoDcatVocabulary.SKOS)
-            setNsPrefix("prov", GeoDcatVocabulary.PROV)
-            setNsPrefix("rdf", GeoDcatVocabulary.RDF)
-            setNsPrefix("rdfs", GeoDcatVocabulary.RDFS)
-        }
-
-    private fun addResourceType(
+    private fun addMetadataDate(
         model: Model,
         resource: Resource,
-        record: JsonObject,
+        property: org.apache.jena.rdf.model.Property,
+        value: String?,
+    ) {
+        value?.let { typedDate(it)?.let { date -> resource.addProperty(property, date) } }
+    }
+
+    private fun addJsonResourceType(
+        model: Model,
+        resource: Resource,
+        document: IndexDocument,
         isService: Boolean,
-        idf: org.w3c.dom.Document?,
     ) {
         resource.addProperty(
             DCTerms.type,
             model.createResource(GeoDcatVocabulary.RESOURCE_TYPE_AUTHORITY + if (isService) "service" else "dataset"),
         )
         if (isService) {
-            val serviceType =
-                first(
-                    record,
-                    idf,
-                    "idf:html/idf:body/idf:idfMdMetadata/gmd:identificationInfo/srv:SV_ServiceIdentification/srv:serviceType/gco:LocalName",
-                    "serviceType",
-                )
-            serviceType?.let {
+            document.string("ingrid.service.type")?.let { serviceType ->
                 resource.addProperty(
                     DCTerms.type,
-                    model.createResource(GeoDcatVocabulary.SPATIAL_SERVICE_TYPE_AUTHORITY + it.substringAfterLast('/')),
+                    model.createResource(
+                        GeoDcatVocabulary.SPATIAL_SERVICE_TYPE_AUTHORITY + serviceType.substringAfterLast('/'),
+                    ),
                 )
             }
         }
     }
 
-    private fun addLanguage(
+    private fun addJsonKeywords(
         model: Model,
         resource: Resource,
-        language: String?,
+        document: IndexDocument,
     ) {
-        val code =
-            language?.trim()?.lowercase()?.let { input ->
-                GeoDcatVocabulary.languages[input] ?: input.takeIf { it.length == 3 }?.uppercase()
-            } ?: return
-        resource.addProperty(DCTerms.language, model.createResource(GeoDcatVocabulary.LANGUAGE_AUTHORITY + code))
-    }
-
-    private fun addKeywords(
-        model: Model,
-        resource: Resource,
-        record: JsonObject,
-        idf: org.w3c.dom.Document?,
-    ) {
-        val keywordNodes =
-            nodes(
-                idf,
-                "idf:html/idf:body/idf:idfMdMetadata/gmd:identificationInfo/*/gmd:descriptiveKeywords/gmd:MD_Keywords/gmd:keyword",
-            )
         val keywords = linkedSetOf<String>()
         val themes = linkedSetOf<String>()
-        keywordNodes.forEach { node ->
-            val label = node.textContent.trim()
-            val anchor = anchorHref(node).orEmpty()
-            val thesaurus =
-                IdfXml
-                    .getString(
-                        node.parentNode,
-                        "gmd:thesaurusName/gmd:CI_Citation/gmd:title/gco:CharacterString",
-                    ).orEmpty()
-            val code = themeCode(anchor.ifEmpty { label })
-            if ((
-                    anchor.contains("data-theme", true) || thesaurus.contains("open data", true) ||
-                        thesaurus.contains("data theme", true)
-                ) &&
-                code != null
-            ) {
-                themes.add(code)
-            } else if (label.isNotBlank()) {
-                keywords.add(label)
+        var hasHvd = false
+        document.objects("keywords").forEach { keyword ->
+            val term = keyword["term"].asSafeString()
+            val identifier = keyword["id"].asSafeString()
+            val source = keyword["source"].asSafeString()
+            if (term.isNotBlank()) {
+                val theme = themeCode(identifier.ifBlank { term })
+                if (theme != null &&
+                    (source.contains("theme", true) || source.contains("open data", true))
+                ) {
+                    themes.add(theme)
+                } else {
+                    keywords.add(term)
+                }
             }
-            if (anchor.contains("data.europa.eu/bna/", true)) {
+            val hvdUri = sequenceOf(identifier, term).firstOrNull { it.contains("data.europa.eu/bna/", true) }
+            if (hvdUri != null) {
+                hasHvd = true
                 resource.addProperty(
                     model.createProperty(GeoDcatVocabulary.DCATAP + "hvdCategory"),
-                    model.createResource(anchor),
+                    model.createResource(hvdUri),
                 )
             }
+            if (source.contains("hvd", true)) hasHvd = true
         }
-        flatValues(record, "keyword", "keywords", "subject").forEach { value ->
-            val theme = themeCode(value)
-            if (theme != null && isOpenDataKeyword(idf, value)) themes.add(theme) else keywords.add(value)
-        }
-        keywords.filter(String::isNotBlank).forEach {
-            resource.addProperty(
-                model.createProperty(GeoDcatVocabulary.DCAT + "keyword"),
-                it,
-            )
-        }
+        keywords.forEach { resource.addProperty(model.createProperty(GeoDcatVocabulary.DCAT + "keyword"), it) }
         themes.forEach {
             resource.addProperty(
                 model.createProperty(GeoDcatVocabulary.DCAT + "theme"),
                 model.createResource(GeoDcatVocabulary.DATA_THEME_AUTHORITY + it),
             )
         }
-    }
-
-    private fun addHvd(
-        model: Model,
-        resource: Resource,
-        record: JsonObject,
-        idf: org.w3c.dom.Document?,
-    ) {
-        val isHvd = flatValues(record, "is_hvd", "hvd").any { it.equals("true", true) || it.equals("1") }
-        val anchors =
-            nodes(
-                idf,
-                "idf:html/idf:body/idf:idfMdMetadata/gmd:identificationInfo/*/gmd:descriptiveKeywords/gmd:MD_Keywords/gmd:keyword",
-            ).mapNotNull(::anchorHref)
-                .filter { it.contains("data.europa.eu/bna/", true) }
-        anchors.distinct().forEach {
-            resource.addProperty(
-                model.createProperty(GeoDcatVocabulary.DCATAP + "hvdCategory"),
-                model.createResource(it),
-            )
-        }
-        if (isHvd || anchors.isNotEmpty()) {
+        if (hasHvd) {
             resource.addProperty(
                 model.createProperty(GeoDcatVocabulary.DCATAP + "applicableLegislation"),
                 model.createResource(GeoDcatVocabulary.HVD_LEGISLATION),
@@ -413,23 +296,15 @@ internal object GeoDcatMapper {
         }
     }
 
-    private fun addSpatial(
+    private fun addJsonSpatial(
         model: Model,
         resource: Resource,
-        record: JsonObject,
-        idf: org.w3c.dom.Document?,
+        document: IndexDocument,
     ) {
-        val bboxNodes =
-            nodes(
-                idf,
-                "idf:html/idf:body/idf:idfMdMetadata/gmd:identificationInfo/*/gmd:extent/gmd:EX_Extent/gmd:geographicElement/gmd:EX_GeographicBoundingBox",
-            )
-        bboxNodes.forEach { bbox ->
-            val west = IdfXml.getString(bbox, "gmd:westBoundLongitude/gco:Decimal")?.toDoubleOrNull()
-            val east = IdfXml.getString(bbox, "gmd:eastBoundLongitude/gco:Decimal")?.toDoubleOrNull()
-            val south = IdfXml.getString(bbox, "gmd:southBoundLatitude/gco:Decimal")?.toDoubleOrNull()
-            val north = IdfXml.getString(bbox, "gmd:northBoundLatitude/gco:Decimal")?.toDoubleOrNull()
-            if (west != null && east != null && south != null && north != null) {
+        document.objects("spatials").forEach { spatial ->
+            val bbox = (spatial["bbox"] as? JsonArray)?.mapNotNull { it.asSafeString().toDoubleOrNull() }
+            if (bbox?.size == 4) {
+                val (west, south, east, north) = bbox
                 val location = model.createResource()
                 location.addProperty(RDF.type, model.createResource(GeoDcatVocabulary.DCT + "Location"))
                 val wkt = "POLYGON (($west $south, $west $north, $east $north, $east $south, $west $south))"
@@ -443,48 +318,46 @@ internal object GeoDcatMapper {
                 resource.addProperty(DCTerms.spatial, location)
             }
         }
-        val regionKeys = flatValues(record, "regionKey", "region_key", "regionKey.keyword")
-        regionKeys.forEach { key ->
-            val normalized = key.filter(Char::isDigit)
-            if (normalized.isEmpty()) return@forEach
-            val location = model.createResource("http://dcat-ap.de/def/politicalGeocoding/regionalKey/$normalized")
-            resource.addProperty(DCTerms.spatial, location)
-            val level =
-                when {
-                    normalized.length <= 2 -> "state"
-                    normalized.length <= 5 -> "administrativeDistrict"
-                    else -> "municipality"
+        (
+            document.strings("ingrid.regional_key") +
+                document.objects("spatials").flatMap {
+                    (it["regional_key"] as? JsonArray)
+                        ?.map { value ->
+                            value.asSafeString()
+                        }.orEmpty()
                 }
-            resource.addProperty(
-                model.createProperty(GeoDcatVocabulary.DCATDE + "politicalGeocodingLevelURI"),
-                model.createResource("http://dcat-ap.de/def/politicalGeocoding/level/$level"),
-            )
-        }
+        ).distinct()
+            .forEach { key ->
+                val normalized = key.filter(Char::isDigit)
+                if (normalized.isEmpty()) return@forEach
+                resource.addProperty(
+                    DCTerms.spatial,
+                    model.createResource("http://dcat-ap.de/def/politicalGeocoding/regionalKey/$normalized"),
+                )
+                val level =
+                    when {
+                        normalized.length <= 2 -> "state"
+                        normalized.length <= 5 -> "administrativeDistrict"
+                        else -> "municipality"
+                    }
+                resource.addProperty(
+                    model.createProperty(GeoDcatVocabulary.DCATDE + "politicalGeocodingLevelURI"),
+                    model.createResource("http://dcat-ap.de/def/politicalGeocoding/level/$level"),
+                )
+            }
     }
 
-    private fun addTemporal(
+    private fun addJsonTemporal(
         model: Model,
         resource: Resource,
-        idf: org.w3c.dom.Document?,
+        document: IndexDocument,
     ) {
-        val temporalNodes = nodes(idf, "//*[local-name()='TimePeriod' or local-name()='TimeInstant']")
-        temporalNodes.forEach { temporal ->
-            val begin =
-                IdfXml.getString(temporal, ".//*[local-name()='beginPosition']")?.takeUnless {
-                    it.equals("unknown", true) ||
-                        it.isBlank()
-                }
-            val end =
-                IdfXml.getString(temporal, ".//*[local-name()='endPosition']")?.takeUnless {
-                    it.equals("unknown", true) ||
-                        it.isBlank()
-                }
-            val instant =
-                IdfXml.getString(temporal, ".//*[local-name()='timePosition']")?.takeUnless {
-                    it.equals("unknown", true) ||
-                        it.isBlank()
-                }
-            if (begin != null || end != null || instant != null) {
+        document.objects("temporal.data_temporal").forEach { temporal ->
+            val dateRange = temporal["date_range"] as? JsonObject
+            if (dateRange == null) return@forEach
+            val begin = dateRange?.get("gte").asSafeString().takeIf(String::isNotBlank)
+            val end = dateRange?.get("lte").asSafeString().takeIf(String::isNotBlank)
+            if (begin != null || end != null) {
                 val period = model.createResource()
                 period.addProperty(RDF.type, model.createResource(GeoDcatVocabulary.DCAT + "PeriodOfTime"))
                 begin?.let {
@@ -495,7 +368,7 @@ internal object GeoDcatMapper {
                         )
                     }
                 }
-                (end ?: instant)?.let {
+                end?.let {
                     typedDate(it)?.let { date ->
                         period.addProperty(
                             model.createProperty(GeoDcatVocabulary.DCAT + "endDate"),
@@ -517,29 +390,28 @@ internal object GeoDcatMapper {
         val role: String = "",
     )
 
-    private fun addParties(
+    // TODO: the index schema does not tell whether a contact is a person or an organisation; all contacts are mapped as organisations
+    private fun addJsonParties(
         model: Model,
         resource: Resource,
-        record: JsonObject,
-        idf: org.w3c.dom.Document?,
+        document: IndexDocument,
     ) {
         val parties =
-            nodes(
-                idf,
-                "idf:html/idf:body/idf:idfMdMetadata/gmd:identificationInfo/*/gmd:pointOfContact/gmd:CI_ResponsibleParty",
-            ) +
-                nodes(
-                    idf,
-                    "idf:html/idf:body/idf:idfMdMetadata/gmd:identificationInfo/*/gmd:citation/gmd:CI_Citation/gmd:citedResponsibleParty/gmd:CI_ResponsibleParty",
-                )
-        val parsedParties = parties.mapNotNull(::partyFromNode)
-        parsedParties.filter { it.role.equals("pointOfContact", true) }.forEach { party ->
+            document.objects("contacts").mapNotNull { contact ->
+                val name = contact["name"].asSafeString().takeIf(String::isNotBlank) ?: return@mapNotNull null
+                val role = contact["role"].asSafeString()
+                val email = document.contactValue(contact, "email")
+                val phone = document.contactValue(contact, "phone")
+                val url = document.contactValue(contact, "website")
+                Party(name, false, email, phone, url, role)
+            }
+        parties.filter { it.role.equals("pointOfContact", true) }.forEach { party ->
             resource.addProperty(
                 model.createProperty(GeoDcatVocabulary.DCAT + "contactPoint"),
                 contactPoint(model, party),
             )
         }
-        parsedParties.forEach { party ->
+        parties.forEach { party ->
             val role = party.role.lowercase().filter(Char::isLetter)
             when (role) {
                 "publisher" -> resource.addProperty(DCTerms.publisher, agent(model, party))
@@ -547,53 +419,320 @@ internal object GeoDcatMapper {
                 "owner" -> resource.addProperty(DCTerms.rightsHolder, agent(model, party))
             }
             GeoDcatVocabulary.partyProperties[role]?.let { property ->
-                resource.addProperty(model.createProperty(GeoDcatVocabulary.GEODCATAP + property), agent(model, party))
+                resource.addProperty(
+                    model.createProperty(GeoDcatVocabulary.GEODCATAP + property),
+                    agent(model, party),
+                )
             }
         }
-        if (parsedParties.none { it.role.equals("pointOfContact", true) }) {
-            val name = first(record, idf, "", "t02_address.institution", "t02_address.address_value")
-            if (name != null) {
-                val party = Party(name, individual = false, role = "pointOfContact")
+        if (parties.none { it.role.equals("pointOfContact", true) }) {
+            parties.firstOrNull()?.let {
                 resource.addProperty(
                     model.createProperty(GeoDcatVocabulary.DCAT + "contactPoint"),
-                    contactPoint(model, party),
+                    contactPoint(model, it),
                 )
             }
         }
         if (!resource.hasProperty(DCTerms.publisher)) {
-            val fallback =
-                parsedParties.firstOrNull { it.role.equals("owner", true) }
-                    ?: parsedParties.firstOrNull { it.role.equals("pointOfContact", true) }
-            val name = fallback?.name ?: first(record, idf, "", "t02_address.institution", "t02_address.address_value")
-            if (name != null) {
-                val party = fallback ?: Party(name, individual = false, role = "publisher")
-                resource.addProperty(DCTerms.publisher, agent(model, party))
+            (
+                parties.firstOrNull { it.role.equals("owner", true) }
+                    ?: parties.firstOrNull { it.role.equals("pointOfContact", true) }
+            )?.let {
+                resource.addProperty(DCTerms.publisher, agent(model, it))
             }
         }
     }
 
-    private fun partyFromNode(node: Node): Party? {
-        val individual = IdfXml.getString(node, "gmd:individualName/gco:CharacterString")
-        val organization = IdfXml.getString(node, "gmd:organisationName/gco:CharacterString")
-        val name =
-            organization ?: individual ?: IdfXml.getString(node, "gmd:positionName/gco:CharacterString") ?: return null
-        val email =
-            IdfXml.getString(
-                node,
-                "gmd:contactInfo/gmd:CI_Contact/gmd:address/gmd:CI_Address/gmd:electronicMailAddress/gco:CharacterString",
+    private fun addJsonAccessRights(
+        model: Model,
+        resource: Resource,
+        document: IndexDocument,
+    ) {
+        // TODO: confirm the access-rights mapping of licenses with type accessConstraints
+        val restrictions = licenseNames(document, "accessConstraints")
+        val noLimitations =
+            restrictions.any {
+                it.contains(
+                    "noLimitations",
+                    true,
+                ) || it.contains("no limitations", true)
+            }
+        val access =
+            if (restrictions.isEmpty() || noLimitations ||
+                restrictions.any { it.equals("public", true) }
+            ) {
+                "PUBLIC"
+            } else {
+                "RESTRICTED"
+            }
+        resource.addProperty(
+            DCTerms.accessRights,
+            model.createResource("http://publications.europa.eu/resource/authority/access-right/$access"),
+        )
+    }
+
+    private fun addJsonMaintenanceFrequency(
+        model: Model,
+        resource: Resource,
+        document: IndexDocument,
+    ) {
+        val frequency = document.string("temporal.maintenance_frequency") ?: return
+        val code = GeoDcatVocabulary.frequencies[frequency.lowercase().filter(Char::isLetter)] ?: return
+        resource.addProperty(
+            DCTerms.accrualPeriodicity,
+            model.createResource(GeoDcatVocabulary.FREQUENCY_AUTHORITY + code),
+        )
+    }
+
+    private fun addJsonProvenance(
+        model: Model,
+        resource: Resource,
+        document: IndexDocument,
+    ) {
+        document.string("ingrid.lineage.statement")?.takeIf(String::isNotBlank)?.let {
+            resource.addProperty(DCTerms.provenance, it)
+        }
+    }
+
+    private fun addJsonConformity(
+        model: Model,
+        resource: Resource,
+        document: IndexDocument,
+    ) {
+        document.objects("ingrid.conformance_result").forEach { result ->
+            val title = result["title"].asSafeString().ifBlank { result["specification"].asSafeString() }
+            if (title.isNotBlank()) {
+                val standard =
+                    model.createResource().addProperty(
+                        RDF.type,
+                        model.createResource(GeoDcatVocabulary.DCT + "Standard"),
+                    )
+                standard.addProperty(DCTerms.title, title)
+                resource.addProperty(DCTerms.conformsTo, standard)
+            }
+        }
+        document.strings("crs").forEach { code ->
+            val uri =
+                when {
+                    code.startsWith("http://") || code.startsWith("https://") -> code
+
+                    code.contains(
+                        "EPSG",
+                        true,
+                    ) -> "http://www.opengis.net/def/crs/EPSG/0/${code.substringAfterLast(':').filter(Char::isDigit)}"
+
+                    else -> return@forEach
+                }
+            resource.addProperty(DCTerms.conformsTo, model.createResource(uri))
+        }
+    }
+
+    private fun addJsonSpatialResolution(
+        model: Model,
+        resource: Resource,
+        document: IndexDocument,
+    ) {
+        val resolution = document.string("ingrid.spatial_resolution_scale.resolution_ground") ?: return
+        val property = model.createProperty(GeoDcatVocabulary.GEODCATAP + "spatialResolutionAsText")
+        resource.addProperty(property, resolution)
+    }
+
+    private fun addJsonDistributions(
+        model: Model,
+        resource: Resource,
+        document: IndexDocument,
+        baseUrl: String,
+    ) {
+        val license =
+            licenseItems(document, "useConstraints").firstOrNull()
+                ?: licenseItems(document, "useLimitations").firstOrNull()
+        document.objects("references").forEach { reference ->
+            val type = reference["type"].asSafeString().lowercase()
+            val typeUri = reference["type_ref_uri"].asSafeString().lowercase()
+            val url = reference["url"].asSafeString().takeIf(String::isNotBlank) ?: return@forEach
+            val isDownload =
+                typeUri.endsWith("/2000/9990") || typeUri.endsWith("/9990") || type.contains("download") ||
+                    type.contains("datendownload") ||
+                    type.contains("9990")
+            val isPage = type.contains("information") || type.contains("search") || type.contains("metadata")
+            if (!isDownload && isPage) {
+                resource.addProperty(
+                    model.createProperty(GeoDcatVocabulary.FOAF + "page"),
+                    model.createResource(resolveUrl(url, baseUrl)),
+                )
+                return@forEach
+            }
+            if (!isDownload) return@forEach
+            val distribution =
+                model.createResource().addProperty(
+                    RDF.type,
+                    model.createResource(GeoDcatVocabulary.DCAT + "Distribution"),
+                )
+            val resolved = resolveUrl(url, baseUrl)
+            distribution.addProperty(
+                model.createProperty(GeoDcatVocabulary.DCAT + "accessURL"),
+                model.createResource(resolved),
             )
-        val phone =
-            IdfXml.getString(
-                node,
-                "gmd:contactInfo/gmd:CI_Contact/gmd:phone/gmd:CI_Telephone/gmd:voice/gco:CharacterString",
+            distribution.addProperty(
+                model.createProperty(GeoDcatVocabulary.DCAT + "downloadURL"),
+                model.createResource(resolved),
             )
-        val url =
-            IdfXml.getString(
-                node,
-                "gmd:contactInfo/gmd:CI_Contact/gmd:onlineResource/gmd:CI_OnlineResource/gmd:linkage/gmd:URL",
+            reference["title"]
+                .asSafeString()
+                .takeIf(
+                    String::isNotBlank,
+                )?.let { distribution.addProperty(DCTerms.title, it) }
+            reference["explanation"].asSafeString().takeIf(String::isNotBlank)?.let {
+                distribution.addProperty(DCTerms.description, it)
+            }
+            addFormat(
+                model,
+                distribution,
+                reference["format"].asSafeString().ifBlank { url.substringAfterLast('.', "") },
             )
-        val role = IdfXml.getString(node, "gmd:role/gmd:CI_RoleCode/@codeListValue").orEmpty()
-        return Party(name, individual != null && organization == null, email, phone, url, role)
+            license?.let { addJsonLicense(model, distribution, it) }
+            resource.addProperty(model.createProperty(GeoDcatVocabulary.DCAT + "distribution"), distribution)
+        }
+    }
+
+    private fun addJsonLicense(
+        model: Model,
+        distribution: Resource,
+        license: JsonObject,
+    ) {
+        val uri =
+            license["name_ref_uri"].asSafeString().takeIf { it.startsWith("http://") || it.startsWith("https://") }
+                ?: license["name"]
+                    .asSafeString()
+                    .takeIf(
+                        String::isNotBlank,
+                    )?.let { "http://dcat-ap.de/def/licenses/$it" }
+                ?: return
+        distribution.addProperty(DCTerms.license, model.createResource(uri))
+        license["source"].asSafeString().takeIf(String::isNotBlank)?.let {
+            distribution.addProperty(model.createProperty(GeoDcatVocabulary.DCATDE + "licenseAttributionByText"), it)
+        }
+    }
+
+    private fun addJsonServiceProperties(
+        model: Model,
+        resource: Resource,
+        document: IndexDocument,
+        itemUri: String,
+        baseUrl: String,
+    ) {
+        document.objects("ingrid.service.operations").forEach { operation ->
+            val accessUrl = operation["access_url"].asSafeString().takeIf(String::isNotBlank) ?: return@forEach
+            val resolved = resolveUrl(accessUrl, baseUrl)
+            resource.addProperty(
+                model.createProperty(GeoDcatVocabulary.DCAT + "endpointURL"),
+                model.createResource(resolved),
+            )
+            val description = operation["description"].asSafeString().ifBlank { operation["name"].asSafeString() }
+            if (description.isNotBlank()) {
+                resource.addProperty(
+                    model.createProperty(GeoDcatVocabulary.DCAT + "endpointDescription"),
+                    description,
+                )
+            }
+        }
+        document
+            .objects("ingrid.cross_references")
+            .filter { reference ->
+                val type = reference["reference_type"].asSafeString()
+                reference["direction"].asSafeString().equals("OUT", true) &&
+                    (type.contains("3600") || type.contains("Gekoppelte Daten", true) || type.contains("9990"))
+            }.forEach { reference ->
+                val uuid = reference["uuid"].asSafeString().takeIf(String::isNotBlank) ?: return@forEach
+                resource.addProperty(
+                    model.createProperty(GeoDcatVocabulary.DCAT + "servesDataset"),
+                    model.createResource("${itemUri.substringBeforeLast('/')}/$uuid"),
+                )
+            }
+    }
+
+    private fun addJsonCatalog(
+        model: Model,
+        catalogUri: String,
+        catalogId: String,
+        itemUri: String,
+        resource: Resource,
+        isService: Boolean,
+        language: String?,
+        document: IndexDocument,
+        config: GeoDcatConfig,
+    ) {
+        val catalog = addCatalogResource(model, catalogUri, catalogId, document.source, config)
+        catalog.addProperty(
+            model.createProperty(GeoDcatVocabulary.DCAT + if (isService) "service" else "dataset"),
+            resource,
+        )
+        val catalogRecord = model.createResource("$itemUri#record")
+        catalogRecord.addProperty(RDF.type, model.createResource(GeoDcatVocabulary.DCAT + "CatalogRecord"))
+        catalogRecord.addProperty(model.createProperty(GeoDcatVocabulary.FOAF + "primaryTopic"), resource)
+        document.string("metadata.modified")?.let {
+            typedDate(it)?.let { date ->
+                catalogRecord.addProperty(DCTerms.modified, date)
+            }
+        }
+        document.string("metadata.created")?.let {
+            typedDate(it)?.let { date ->
+                catalogRecord.addProperty(DCTerms.issued, date)
+            }
+        }
+        language?.let { lang ->
+            GeoDcatVocabulary.languages[lang.lowercase()]?.let { code ->
+                catalogRecord.addProperty(
+                    DCTerms.language,
+                    model.createResource(GeoDcatVocabulary.LANGUAGE_AUTHORITY + code),
+                )
+            }
+        }
+        catalog.addProperty(model.createProperty(GeoDcatVocabulary.DCAT + "record"), catalogRecord)
+    }
+
+    private fun licenseItems(
+        document: IndexDocument,
+        type: String,
+    ): List<JsonObject> =
+        document
+            .objects("ingrid.licenses")
+            .filter { it["type"].asSafeString().equals(type, ignoreCase = true) }
+            .flatMap { (it["items"] as? JsonArray)?.mapNotNull { item -> item as? JsonObject }.orEmpty() }
+
+    private fun licenseNames(
+        document: IndexDocument,
+        type: String,
+    ): List<String> = licenseItems(document, type).mapNotNull { it["name"].asSafeString().takeIf(String::isNotBlank) }
+
+    private fun createModel(): Model =
+        ModelFactory.createDefaultModel().apply {
+            setNsPrefix("dcat", GeoDcatVocabulary.DCAT)
+            setNsPrefix("dct", GeoDcatVocabulary.DCT)
+            setNsPrefix("dcatde", GeoDcatVocabulary.DCATDE)
+            setNsPrefix("dcatap", GeoDcatVocabulary.DCATAP)
+            setNsPrefix("geodcatap", GeoDcatVocabulary.GEODCATAP)
+            setNsPrefix("adms", GeoDcatVocabulary.ADMS)
+            setNsPrefix("foaf", GeoDcatVocabulary.FOAF)
+            setNsPrefix("vcard", GeoDcatVocabulary.VCARD)
+            setNsPrefix("locn", GeoDcatVocabulary.LOCN)
+            setNsPrefix("geo", GeoDcatVocabulary.GEO)
+            setNsPrefix("skos", GeoDcatVocabulary.SKOS)
+            setNsPrefix("prov", GeoDcatVocabulary.PROV)
+            setNsPrefix("rdf", GeoDcatVocabulary.RDF)
+            setNsPrefix("rdfs", GeoDcatVocabulary.RDFS)
+        }
+
+    private fun addLanguage(
+        model: Model,
+        resource: Resource,
+        language: String?,
+    ) {
+        val code =
+            language?.trim()?.lowercase()?.let { input ->
+                GeoDcatVocabulary.languages[input] ?: input.takeIf { it.length == 3 }?.uppercase()
+            } ?: return
+        resource.addProperty(DCTerms.language, model.createResource(GeoDcatVocabulary.LANGUAGE_AUTHORITY + code))
     }
 
     private fun contactPoint(
@@ -647,131 +786,6 @@ internal object GeoDcatMapper {
             }
         }
 
-    private fun addAccessRights(
-        model: Model,
-        resource: Resource,
-        idf: org.w3c.dom.Document?,
-    ) {
-        val restrictions =
-            stringList(
-                idf,
-                "idf:html/idf:body/idf:idfMdMetadata/gmd:identificationInfo/*/gmd:resourceConstraints/gmd:MD_LegalConstraints/gmd:accessConstraints/gmd:MD_RestrictionCode/@codeListValue",
-            )
-        val noLimitations =
-            restrictions.any { it.equals("otherRestrictions", true) } &&
-                stringList(
-                    idf,
-                    "idf:html/idf:body/idf:idfMdMetadata/gmd:identificationInfo/*/gmd:resourceConstraints/gmd:MD_LegalConstraints/gmd:otherConstraints/gco:CharacterString",
-                ).any { it.contains("noLimitations", true) || it.contains("no limitations", true) }
-        val access = if (restrictions.isEmpty() || noLimitations) "PUBLIC" else "RESTRICTED"
-        resource.addProperty(
-            DCTerms.accessRights,
-            model.createResource("http://publications.europa.eu/resource/authority/access-right/$access"),
-        )
-        resource.addProperty(RDFS.comment, "TODO: confirm access-rights mapping")
-    }
-
-    private fun addMaintenanceFrequency(
-        model: Model,
-        resource: Resource,
-        record: JsonObject,
-        idf: org.w3c.dom.Document?,
-    ) {
-        val frequency =
-            first(
-                record,
-                idf,
-                "idf:html/idf:body/idf:idfMdMetadata/gmd:identificationInfo/*/gmd:resourceMaintenance/gmd:MD_MaintenanceInformation/gmd:maintenanceAndUpdateFrequency/gmd:MD_MaintenanceFrequencyCode/@codeListValue",
-                "maintenanceFrequency",
-                "maintenance_frequency",
-            ) ?: return
-        val code = GeoDcatVocabulary.frequencies[frequency.lowercase().filter(Char::isLetter)] ?: return
-        resource.addProperty(
-            DCTerms.accrualPeriodicity,
-            model.createResource(GeoDcatVocabulary.FREQUENCY_AUTHORITY + code),
-        )
-    }
-
-    private fun addProvenance(
-        model: Model,
-        resource: Resource,
-        record: JsonObject,
-        idf: org.w3c.dom.Document?,
-    ) {
-        val statement =
-            first(
-                record,
-                idf,
-                "idf:html/idf:body/idf:idfMdMetadata/gmd:dataQualityInfo/gmd:DQ_DataQuality/gmd:lineage/gmd:LI_Lineage/gmd:statement/gco:CharacterString",
-                "lineage",
-            ) ?: return
-        resource.addProperty(DCTerms.provenance, statement)
-    }
-
-    private fun addConformity(
-        model: Model,
-        resource: Resource,
-        idf: org.w3c.dom.Document?,
-    ) {
-        val conformityNodes =
-            nodes(
-                idf,
-                "idf:html/idf:body/idf:idfMdMetadata/gmd:dataQualityInfo/gmd:DQ_DataQuality/gmd:report/gmd:DQ_DomainConsistency/gmd:result/gmd:DQ_ConformanceResult",
-            )
-        conformityNodes.forEach { node ->
-            val title =
-                IdfXml.getString(node, "gmd:specification/gmd:CI_Citation/gmd:title/gco:CharacterString")
-                    ?: return@forEach
-            val standard =
-                model.createResource().addProperty(
-                    RDF.type,
-                    model.createResource(GeoDcatVocabulary.DCT + "Standard"),
-                )
-            standard.addProperty(DCTerms.title, title)
-            resource.addProperty(DCTerms.conformsTo, standard)
-        }
-        val crsCodes =
-            stringList(
-                idf,
-                "idf:html/idf:body/idf:idfMdMetadata/gmd:referenceSystemInfo/gmd:MD_ReferenceSystem/gmd:referenceSystemIdentifier/gmd:RS_Identifier/gmd:code/gco:CharacterString",
-            )
-        crsCodes.forEach { code ->
-            val uri =
-                when {
-                    code.startsWith("http://") || code.startsWith("https://") -> code
-
-                    code.contains(
-                        "EPSG",
-                        true,
-                    ) -> "http://www.opengis.net/def/crs/EPSG/0/${code.substringAfterLast(':').filter(Char::isDigit)}"
-
-                    else -> return@forEach
-                }
-            resource.addProperty(DCTerms.conformsTo, model.createResource(uri))
-        }
-    }
-
-    private fun addSpatialResolution(
-        model: Model,
-        resource: Resource,
-        record: JsonObject,
-        idf: org.w3c.dom.Document?,
-    ) {
-        val distance =
-            first(
-                record,
-                idf,
-                "idf:html/idf:body/idf:idfMdMetadata/gmd:identificationInfo/*/gmd:spatialResolution/gmd:MD_Resolution/gmd:distance/gco:Distance",
-                "distance",
-                "spatialResolution",
-            ) ?: return
-        val value = distance.substringBefore(' ').toDoubleOrNull() ?: return
-        resource.addProperty(
-            model.createProperty(GeoDcatVocabulary.DCAT + "spatialResolutionInMeters"),
-            model.createTypedLiteral(value.toString(), XSDDatatype.XSDdecimal),
-        )
-    }
-
     private fun addLandingPage(
         model: Model,
         resource: Resource,
@@ -781,82 +795,6 @@ internal object GeoDcatMapper {
             model.createProperty(GeoDcatVocabulary.DCAT + "landingPage"),
             model.createResource("$itemUri?f=html"),
         )
-    }
-
-    private fun addDistributions(
-        model: Model,
-        resource: Resource,
-        record: JsonObject,
-        idf: org.w3c.dom.Document?,
-        baseUrl: String,
-    ) {
-        val onlineResources =
-            nodes(
-                idf,
-                "idf:html/idf:body/idf:idfMdMetadata/gmd:distributionInfo/gmd:MD_Distribution/gmd:transferOptions/gmd:MD_DigitalTransferOptions/gmd:onLine/gmd:CI_OnlineResource",
-            )
-        onlineResources.forEach { online ->
-            val url = IdfXml.getString(online, "gmd:linkage/gmd:URL") ?: return@forEach
-            val function = IdfXml.getString(online, "gmd:function/gmd:CI_OnLineFunctionCode/@codeListValue").orEmpty()
-            if (function.equals("information", true) || function.equals("search", true)) {
-                resource.addProperty(
-                    model.createProperty(GeoDcatVocabulary.FOAF + "page"),
-                    model.createResource(resolveUrl(url, baseUrl)),
-                )
-                return@forEach
-            }
-            val distribution = model.createResource()
-            distribution.addProperty(RDF.type, model.createResource(GeoDcatVocabulary.DCAT + "Distribution"))
-            val accessUrl = resolveUrl(url, baseUrl)
-            distribution.addProperty(
-                model.createProperty(GeoDcatVocabulary.DCAT + "accessURL"),
-                model.createResource(accessUrl),
-            )
-            if (function.equals("download", true)) {
-                distribution.addProperty(
-                    model.createProperty(GeoDcatVocabulary.DCAT + "downloadURL"),
-                    model.createResource(accessUrl),
-                )
-            }
-            IdfXml
-                .getString(
-                    online,
-                    "gmd:name/gco:CharacterString",
-                )?.let { distribution.addProperty(DCTerms.title, it) }
-            IdfXml.getString(online, "gmd:description/gco:CharacterString")?.let {
-                distribution.addProperty(DCTerms.description, it)
-            }
-            val profile = IdfXml.getString(online, "gmd:applicationProfile/gco:CharacterString")
-            addFormat(model, distribution, profile)
-            addLicense(
-                model,
-                distribution,
-                stringList(
-                    idf,
-                    "idf:html/idf:body/idf:idfMdMetadata/gmd:identificationInfo/*/gmd:resourceConstraints/gmd:MD_LegalConstraints/gmd:otherConstraints/gco:CharacterString",
-                ),
-            )
-            resource.addProperty(model.createProperty(GeoDcatVocabulary.DCAT + "distribution"), distribution)
-        }
-        val flatUrl = first(record, idf, "", "url")?.takeIf(String::isNotBlank)
-        if (onlineResources.isEmpty() && flatUrl != null) {
-            val distribution =
-                model.createResource().addProperty(
-                    RDF.type,
-                    model.createResource(GeoDcatVocabulary.DCAT + "Distribution"),
-                )
-            val resolved = resolveUrl(flatUrl, baseUrl)
-            distribution.addProperty(
-                model.createProperty(GeoDcatVocabulary.DCAT + "accessURL"),
-                model.createResource(resolved),
-            )
-            distribution.addProperty(
-                model.createProperty(GeoDcatVocabulary.DCAT + "downloadURL"),
-                model.createResource(resolved),
-            )
-            addFormat(model, distribution, first(record, idf, "", "applicationProfile", "format"))
-            resource.addProperty(model.createProperty(GeoDcatVocabulary.DCAT + "distribution"), distribution)
-        }
     }
 
     private fun addFormat(
@@ -870,205 +808,6 @@ internal object GeoDcatMapper {
         distribution.addProperty(DCTerms.format, model.createResource(GeoDcatVocabulary.FILE_TYPE_AUTHORITY + code))
     }
 
-    private fun addLicense(
-        model: Model,
-        distribution: Resource,
-        restrictions: List<String>,
-    ) {
-        val jsonText = restrictions.firstOrNull { it.trimStart().startsWith('{') || it.trimStart().startsWith('[') }
-        if (jsonText != null) {
-            val json = runCatching { Json.parseToJsonElement(jsonText) }.getOrNull()
-            val objects =
-                when (json) {
-                    is JsonArray -> json.mapNotNull { it as? JsonObject }
-                    is JsonObject -> listOf(json)
-                    else -> emptyList()
-                }
-            val license = objects.firstOrNull { it["id"].asSafeString().isNotBlank() }
-            val id = license?.get("id").asSafeString()
-            if (id.isNotBlank()) {
-                distribution.addProperty(
-                    DCTerms.license,
-                    model.createResource("http://dcat-ap.de/def/licenses/$id"),
-                )
-            }
-            val attribution =
-                license
-                    ?.get(
-                        "quelle",
-                    ).asSafeString()
-                    .ifBlank { license?.get("attribution").asSafeString() }
-            if (attribution.isNotBlank()) {
-                distribution.addProperty(
-                    model.createProperty(GeoDcatVocabulary.DCATDE + "licenseAttributionByText"),
-                    attribution,
-                )
-            }
-        }
-        val attribution = restrictions.firstOrNull { it.contains("Quellenvermerk:", true) }
-        val attributionText =
-            attribution?.let { text ->
-                val marker = "Quellenvermerk:"
-                text.substring(text.indexOf(marker, ignoreCase = true) + marker.length).trim()
-            }
-        if (!attributionText.isNullOrBlank()) {
-            distribution.addProperty(
-                model.createProperty(GeoDcatVocabulary.DCATDE + "licenseAttributionByText"),
-                attributionText,
-            )
-        }
-    }
-
-    private fun addServiceProperties(
-        model: Model,
-        resource: Resource,
-        record: JsonObject,
-        idf: org.w3c.dom.Document?,
-        itemUri: String,
-        baseUrl: String,
-    ) {
-        val endpoints =
-            stringList(
-                idf,
-                "idf:html/idf:body/idf:idfMdMetadata/gmd:identificationInfo/srv:SV_ServiceIdentification/srv:containsOperations/srv:SV_OperationMetadata/srv:connectPoint/gmd:CI_OnlineResource/gmd:linkage/gmd:URL",
-            )
-        val endpointUrls =
-            endpoints.ifEmpty {
-                flatValues(record, "t011_obj_serv_op_connpoint.connect_point", "capabilities_url")
-            }
-        endpointUrls.forEach {
-            resource.addProperty(
-                model.createProperty(GeoDcatVocabulary.DCAT + "endpointURL"),
-                model.createResource(resolveUrl(it, baseUrl)),
-            )
-        }
-        val capabilityOperation =
-            nodes(
-                idf,
-                "idf:html/idf:body/idf:idfMdMetadata/gmd:identificationInfo/srv:SV_ServiceIdentification/srv:containsOperations/srv:SV_OperationMetadata",
-            ).firstOrNull { operation ->
-                val operationName =
-                    IdfXml.getString(operation, "srv:operationName/gco:CharacterString")
-                        ?: IdfXml.getString(operation, "srv:operationName/gco:LocalName")
-                        ?: IdfXml.getString(operation, "srv:operationName")
-                operationName?.contains("GetCapabilities", true) == true
-            }
-        val operationCapabilities =
-            capabilityOperation?.let {
-                IdfXml.getString(it, "srv:connectPoint/gmd:CI_OnlineResource/gmd:linkage/gmd:URL")
-            }
-        val capabilities =
-            operationCapabilities ?: onlineResources(idf)
-                .firstOrNull { (url, name, desc) ->
-                    url.contains("GetCapabilities", true) || name.contains("GetCapabilities", true) ||
-                        desc.contains("GetCapabilities", true)
-                }?.first
-        capabilities?.let {
-            resource.addProperty(
-                model.createProperty(GeoDcatVocabulary.DCAT + "endpointDescription"),
-                model.createResource(resolveUrl(it, baseUrl)),
-            )
-        }
-        val operatesOn =
-            nodes(
-                idf,
-                "idf:html/idf:body/idf:idfMdMetadata/gmd:identificationInfo/srv:SV_ServiceIdentification/srv:operatesOn",
-            )
-        operatesOn.forEach { node ->
-            val uuid =
-                (node as? org.w3c.dom.Element)
-                    ?.getAttributeNS(
-                        "http://www.w3.org/1999/xlink",
-                        "uuidref",
-                    ).orEmpty()
-            val href = (node as? org.w3c.dom.Element)?.getAttributeNS("http://www.w3.org/1999/xlink", "href").orEmpty()
-            val target =
-                when {
-                    uuid.isNotBlank() -> "${itemUri.substringBeforeLast("/")}/$uuid"
-                    href.isNotBlank() -> href
-                    else -> ""
-                }
-            if (target.isNotBlank()) {
-                resource.addProperty(
-                    model.createProperty(GeoDcatVocabulary.DCAT + "servesDataset"),
-                    model.createResource(target),
-                )
-            }
-        }
-        addLicense(
-            model,
-            resource,
-            stringList(
-                idf,
-                "idf:html/idf:body/idf:idfMdMetadata/gmd:identificationInfo/*/gmd:resourceConstraints/gmd:MD_LegalConstraints/gmd:otherConstraints/gco:CharacterString",
-            ),
-        )
-        if (!resource.hasProperty(DCTerms.license)) {
-            first(record, idf, "", "license")?.let {
-                resource.addProperty(DCTerms.license, model.createResource("http://dcat-ap.de/def/licenses/$it"))
-            }
-        }
-    }
-
-    private fun onlineResources(idf: org.w3c.dom.Document?): List<Triple<String, String, String>> =
-        nodes(
-            idf,
-            "idf:html/idf:body/idf:idfMdMetadata/gmd:distributionInfo/gmd:MD_Distribution/gmd:transferOptions/gmd:MD_DigitalTransferOptions/gmd:onLine/gmd:CI_OnlineResource",
-        ).mapNotNull { node ->
-            val url = IdfXml.getString(node, "gmd:linkage/gmd:URL") ?: return@mapNotNull null
-            Triple(
-                url,
-                IdfXml.getString(node, "gmd:name/gco:CharacterString").orEmpty(),
-                IdfXml.getString(node, "gmd:description/gco:CharacterString").orEmpty(),
-            )
-        }
-
-    private fun addCatalog(
-        model: Model,
-        catalogUri: String,
-        catalogId: String,
-        itemUri: String,
-        resource: Resource,
-        isService: Boolean,
-        language: String?,
-        record: JsonObject,
-        idf: org.w3c.dom.Document?,
-        config: GeoDcatConfig,
-    ) {
-        val catalog = addCatalogResource(model, catalogUri, catalogId, record, config)
-        catalog.addProperty(
-            model.createProperty(GeoDcatVocabulary.DCAT + if (isService) "service" else "dataset"),
-            resource,
-        )
-        val catalogRecord = model.createResource("$itemUri#record")
-        catalogRecord.addProperty(RDF.type, model.createResource(GeoDcatVocabulary.DCAT + "CatalogRecord"))
-        catalogRecord.addProperty(model.createProperty(GeoDcatVocabulary.FOAF + "primaryTopic"), resource)
-        val dateStamp =
-            first(record, idf, "idf:html/idf:body/idf:idfMdMetadata/gmd:dateStamp/gco:Date", "dateStamp")
-                ?: first(
-                    record,
-                    idf,
-                    "idf:html/idf:body/idf:idfMdMetadata/gmd:dateStamp/gco:DateTime",
-                    "dateStamp",
-                    "modified",
-                )
-        dateStamp?.let { typedDate(it)?.let { date -> catalogRecord.addProperty(DCTerms.modified, date) } }
-        first(record, null, "", "created")?.let {
-            typedDate(it)?.let { date ->
-                catalogRecord.addProperty(DCTerms.issued, date)
-            }
-        }
-        language?.let { lang ->
-            GeoDcatVocabulary.languages[lang.lowercase()]?.let { code ->
-                catalogRecord.addProperty(
-                    DCTerms.language,
-                    model.createResource(GeoDcatVocabulary.LANGUAGE_AUTHORITY + code),
-                )
-            }
-        }
-        catalog.addProperty(model.createProperty(GeoDcatVocabulary.DCAT + "record"), catalogRecord)
-    }
-
     private fun addCatalogResource(
         model: Model,
         catalogUri: String,
@@ -1080,7 +819,10 @@ internal object GeoDcatMapper {
         catalog.addProperty(RDF.type, model.createResource(GeoDcatVocabulary.DCAT + "Catalog"))
         val catalogTitle =
             config.catalogTitle.takeIf(String::isNotBlank)
-                ?: first(record, null, "", "t03_catalogue.cat_name")
+                ?: ((record["metadata"] as? JsonObject)?.get("datasource") as? JsonObject)
+                    ?.get("name")
+                    .asSafeString()
+                    .takeIf(String::isNotBlank)
                 ?: catalogId
         catalog.addProperty(DCTerms.title, catalogTitle)
         catalog.addProperty(
@@ -1109,97 +851,6 @@ internal object GeoDcatMapper {
         return catalog
     }
 
-    private fun citationIdentifier(idf: org.w3c.dom.Document?): String? =
-        first(
-            JsonObject(emptyMap()),
-            idf,
-            "idf:html/idf:body/idf:idfMdMetadata/gmd:identificationInfo/*/gmd:citation/gmd:CI_Citation/gmd:identifier/gmd:MD_Identifier/gmd:code/gco:CharacterString",
-        )
-
-    private fun first(
-        record: JsonObject,
-        idf: org.w3c.dom.Document?,
-        xpath: String,
-        vararg keys: String,
-    ): String? {
-        val fromXml =
-            if (idf != null &&
-                xpath.isNotBlank()
-            ) {
-                IdfXml.getString(idf, xpath)?.trim()?.takeIf(String::isNotEmpty)
-            } else {
-                null
-            }
-        return fromXml
-            ?: keys.asSequence().flatMap { flatValue(record, it).asSequence() }.firstOrNull(String::isNotBlank)
-    }
-
-    private fun flatValues(
-        record: JsonObject,
-        vararg keys: String,
-    ): List<String> = keys.flatMap { key -> flatValue(record, key) }.distinct().filter(String::isNotBlank)
-
-    private fun flatValue(
-        record: JsonObject,
-        key: String,
-    ): List<String> {
-        val direct = record[key]
-        var nested: JsonElement? = record
-        key.split('.').forEach { part -> nested = (nested as? JsonObject)?.get(part) }
-        val value = direct ?: nested
-        return when (value) {
-            is JsonArray -> value.flatMap { element -> elementStrings(element) }
-            null -> emptyList()
-            else -> elementStrings(value)
-        }
-    }
-
-    private fun elementStrings(element: JsonElement): List<String> =
-        when (element) {
-            is JsonPrimitive -> {
-                listOfNotNull(element.contentOrNull?.trim()?.takeIf(String::isNotEmpty))
-            }
-
-            is JsonArray -> {
-                element.flatMap(::elementStrings)
-            }
-
-            is JsonObject -> {
-                listOfNotNull(
-                    element["value"].asSafeString().takeIf(String::isNotBlank)
-                        ?: element["name"].asSafeString().takeIf(String::isNotBlank),
-                )
-            }
-        }
-
-    private fun nodes(
-        idf: org.w3c.dom.Document?,
-        xpath: String,
-    ): List<Node> {
-        val nodeList = idf?.let { IdfXml.getNodeList(it, xpath) } ?: return emptyList()
-        return (0 until nodeList.length).mapNotNull(nodeList::item)
-    }
-
-    private fun anchorHref(node: Node): String? {
-        val anchors =
-            (node as? org.w3c.dom.Element)?.getElementsByTagNameNS("http://www.isotc211.org/2005/gmx", "Anchor")
-                ?: return null
-        return (0 until anchors.length)
-            .mapNotNull { anchors.item(it) as? org.w3c.dom.Element }
-            .firstNotNullOfOrNull {
-                it
-                    .getAttributeNS(
-                        "http://www.w3.org/1999/xlink",
-                        "href",
-                    ).takeIf(String::isNotBlank)
-            }
-    }
-
-    private fun stringList(
-        idf: org.w3c.dom.Document?,
-        xpath: String,
-    ): List<String> = idf?.let { IdfXml.getStringList(it, xpath) }.orEmpty()
-
     private fun typedDate(value: String): Literal? {
         val normalized = value.trim()
         if (normalized.isEmpty()) return null
@@ -1227,16 +878,6 @@ internal object GeoDcatMapper {
         return GeoDcatVocabulary.dataThemes[candidate]
             ?: candidate.uppercase().takeIf { it in GeoDcatVocabulary.dataThemes.values }
     }
-
-    private fun isOpenDataKeyword(
-        idf: org.w3c.dom.Document?,
-        value: String,
-    ): Boolean =
-        value.startsWith("http://", true) || value.startsWith("https://", true) ||
-            nodes(
-                idf,
-                "idf:html/idf:body/idf:idfMdMetadata/gmd:identificationInfo/*/gmd:descriptiveKeywords/gmd:MD_Keywords/gmd:thesaurusName/gmd:CI_Citation/gmd:title/gco:CharacterString",
-            ).any { it.textContent.contains("open data", true) || it.textContent.contains("data theme", true) }
 
     private fun resolveUrl(
         value: String,

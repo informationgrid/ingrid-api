@@ -1,0 +1,31 @@
+{
+  "id": "service-1",
+  "title": "Map service",
+  "description": "Map service description",
+  "metadata": {
+    "datasource": {
+      "name": "Test catalog"
+    }
+  },
+  "ingrid": {
+    "document_type": "InGridGeoService",
+    "service": {
+      "type": "view",
+      "operations": [
+        {
+          "name": "GetCapabilities",
+          "description": "Service capabilities",
+          "access_url": "https://maps.example.org/wms"
+        }
+      ]
+    },
+    "cross_references": [
+      {
+        "uuid": "dataset-1",
+        "reference_type": "3600",
+        "direction": "OUT"
+      }
+    ]
+  },
+  "references": []
+}

@@ -1,5 +1,7 @@
 package de.ingrid.ingridapi.portal
 
+import kotlinx.serialization.json.JsonPrimitive
+
 val getCatalogsQuery =
     """
     {
@@ -18,7 +20,7 @@ val getCatalogsQuery =
                 "size": 1,
                 "_source": {
                   "include": [
-                    "collection.name", "t03_catalogue.cat_name", "dataSourceName","partner", "plugId", "datatype"
+                    "metadata.datasource.name", "metadata.partner", "metadata.provider", "metadata.data_type"
                   ]
                 }
               }
@@ -29,6 +31,8 @@ val getCatalogsQuery =
     }
     """.trimIndent()
 
+// TODO: verify that ingrid.parent_identifier is mapped as keyword in the index, otherwise the
+//  term queries and the terms aggregation below have to use a keyword sub-field.
 fun getHierarchy(
     index: String,
     parent: String? = null,
@@ -43,102 +47,33 @@ fun getHierarchy(
               "filter": [
                 {
                   "term": {
-                    "_index": "$index"
+                    "_index": ${JsonPrimitive(index)}
                   }
                 }
               ],
-              "must": [
+              "should": [
                 {
                   "bool": {
-                    "should": [
-                      {
-                        "bool": {
-                          "must": [
-                            {
-                              "term": {
-                                "datatype": "address"
-                              }
-                            },
-                            {
-                              "bool": {
-                                "should": [
-                                  {
-                                    "bool": {
-                                      "must_not": {
-                                        "exists": {
-                                          "field": "parent.address_node.addr_uuid"
-                                        }
-                                      }
-                                    }
-                                  },
-                                  {
-                                    "term": {
-                                      "parent.address_node.addr_uuid": ""
-                                    }
-                                  }
-                                ],
-                                "minimum_should_match": 1
-                              }
-                            }
-                          ],
-                          "must_not": [
-                            {
-                              "exists": {
-                                "field": "parent.object_node.obj_uuid"
-                              }
-                            }
-                          ]
-                        }
-                      },
-                      {
-                        "bool": {
-                          "must_not": [
-                            {
-                              "exists": {
-                                "field": "parent.address_node.addr_uuid"
-                              }
-                            },
-                            {
-                              "term": {
-                                "datatype": "address"
-                              }
-                            }
-                          ],
-                          "must": [
-                            {
-                              "bool": {
-                                "should": [
-                                  {
-                                    "bool": {
-                                      "must_not": {
-                                        "exists": {
-                                          "field": "parent.object_node.obj_uuid"
-                                        }
-                                      }
-                                    }
-                                  },
-                                  {
-                                    "term": {
-                                      "parent.object_node.obj_uuid": ""
-                                    }
-                                  }
-                                ],
-                                "minimum_should_match": 1
-                              }
-                            }
-                          ]
-                        }
+                    "must_not": {
+                      "exists": {
+                        "field": "ingrid.parent_identifier"
                       }
-                    ],
-                    "minimum_should_match": 1
+                    }
+                  }
+                },
+                {
+                  "term": {
+                    "ingrid.parent_identifier": ""
                   }
                 }
-              ]
+              ],
+              "minimum_should_match": 1
             }
           }
         }
         """.trimIndent()
     } else {
+        //language=JSON
         """
         {
           "size": 1000,
@@ -147,29 +82,57 @@ fun getHierarchy(
               "filter": [
                 {
                   "term": {
-                    "_index": "$index"
+                    "_index": ${JsonPrimitive(index)}
+                  }
+                },
+                {
+                  "term": {
+                    "ingrid.parent_identifier": ${JsonPrimitive(parent)}
                   }
                 }
-              ],
-              "must": {
-                "bool": {
-                  "should": [
-                    {
-                      "term": {
-                        "parent.object_node.obj_uuid": "$parent"
-                      }
-                    },
-                    {
-                      "term": {
-                        "parent.address_node.addr_uuid": "$parent"
-                      }
-                    }
-                  ],
-                  "minimum_should_match": 1
-                }
-              }
+              ]
             }
           }
         }
         """.trimIndent()
     }
+
+/**
+ * Counts the children of the given documents. The new index format does not contain a list of
+ * children, so the documents referencing the given ids as `ingrid.parent_identifier` are
+ * aggregated.
+ */
+fun getChildrenCount(
+    index: String,
+    parentIds: Collection<String>,
+): String =
+    //language=JSON
+    """
+    {
+      "size": 0,
+      "query": {
+        "bool": {
+          "filter": [
+            {
+              "term": {
+                "_index": ${JsonPrimitive(index)}
+              }
+            },
+            {
+              "terms": {
+                "ingrid.parent_identifier": [${parentIds.joinToString(",") { JsonPrimitive(it).toString() }}]
+              }
+            }
+          ]
+        }
+      },
+      "aggs": {
+        "children": {
+          "terms": {
+            "field": "ingrid.parent_identifier",
+            "size": ${parentIds.size.coerceAtLeast(1)}
+          }
+        }
+      }
+    }
+    """.trimIndent()

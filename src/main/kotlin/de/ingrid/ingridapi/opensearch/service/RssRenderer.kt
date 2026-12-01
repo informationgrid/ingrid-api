@@ -1,5 +1,6 @@
 package de.ingrid.ingridapi.opensearch.service
 
+import de.ingrid.ingridapi.core.services.IndexDocument
 import de.ingrid.ingridapi.core.services.asSafeString
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
@@ -19,21 +20,27 @@ internal fun xmlEscape(value: String?): String =
         .replace("'", "&apos;")
 
 /**
- * Renders the last modification time of a document as ISO 8601 date-time. Numeric values are
- * interpreted as epoch milliseconds (like the `t01_object.mod_time` values of the InGrid index
- * documents), formatted in the Europe/Berlin time zone as in the legacy OpenSearch interface.
+ * Renders the last modification time (`metadata.modified`) of a document as ISO 8601 date-time.
+ * Numeric values are interpreted as epoch milliseconds and formatted in the Europe/Berlin time
+ * zone as in the legacy OpenSearch interface.
  */
 internal fun lastModifiedOf(hit: OpenSearchHit): String =
-    when (val value = hit.source["modified"] ?: hit.source["t01_object.mod_time"]) {
-        null -> ""
-        is JsonPrimitive ->
+    when (val value = IndexDocument(hit.source).element("metadata.modified")) {
+        null -> {
+            ""
+        }
+
+        is JsonPrimitive -> {
             if (value.isString) {
                 value.content
             } else {
                 value.doubleOrNull?.let { formatEpochMillis(it.toLong()) } ?: value.content
             }
+        }
 
-        else -> value.asSafeString()
+        else -> {
+            value.asSafeString()
+        }
     }
 
 private fun formatEpochMillis(millis: Long): String =
@@ -48,7 +55,6 @@ private fun formatEpochMillis(millis: Long): String =
  * This is the migration of the response rendering of `de.ingrid.iface.opensearch.OpensearchServlet`.
  */
 object RssRenderer {
-
     /**
      * Renders the RSS response for the given search result.
      *

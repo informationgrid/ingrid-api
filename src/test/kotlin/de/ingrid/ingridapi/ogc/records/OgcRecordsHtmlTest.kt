@@ -129,10 +129,11 @@ class OgcRecordsHtmlTest {
                     mapOf(
                         "title" to JsonPrimitive("Record 1"),
                         "description" to JsonPrimitive("Desc 1"),
-                        "spatial" to
-                            JsonObject(
-                                mapOf(
-                                    "geometries" to JsonArray(listOf(geom1, geom2)),
+                        "spatials" to
+                            JsonArray(
+                                listOf(
+                                    JsonObject(mapOf("geometry" to geom1)),
+                                    JsonObject(mapOf("geometry" to geom2)),
                                 ),
                             ),
                     ),

@@ -10,15 +10,17 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.config.MapApplicationConfig
 import io.ktor.server.plugins.di.dependencies
-import io.ktor.server.plugins.di.provide
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import io.mockk.coEvery
 import io.mockk.mockkClass
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -122,9 +124,16 @@ class UvpSupportTest {
                                 buildJsonObject {
                                     put("title", "Record 1")
                                     put("description", "Description 1")
-                                    put("modified", JsonPrimitive(1754438400000))
+                                    putJsonObject("metadata") {
+                                        put("modified", JsonPrimitive(1754438400000))
+                                    }
                                     put("uvp_steps", "phase1, phase2")
-                                    put("uvp_address", "Max Mustermann")
+                                    putJsonArray("contacts") {
+                                        addJsonObject {
+                                            put("role", "pointOfContact")
+                                            put("name", "Max Mustermann")
+                                        }
+                                    }
                                 },
                             )
                         },

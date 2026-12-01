@@ -7,14 +7,12 @@ import de.ingrid.ingridapi.atom.service.ServiceFeedProducer
 import de.ingrid.ingridapi.config.AppConfig
 import de.ingrid.ingridapi.core.services.ElasticsearchService
 import de.ingrid.ingridapi.core.services.SearchResult
-import de.ingrid.ingridapi.atom.configureAtomRouting
 import de.ingrid.ingridapi.plugins.configureSwagger
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.plugins.di.dependencies
-import io.ktor.server.plugins.di.provide
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import io.mockk.coEvery
@@ -29,7 +27,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 
 class AtomRoutesTest {
-
     private val config = AppConfig()
 
     @Test
@@ -100,7 +97,7 @@ class AtomRoutesTest {
                 SearchResult(
                     1,
                     buildJsonArray {
-                        add(AtomTestHelpers.esHit("service-uuid-1", AtomTestHelpers.SERVICE_IDF))
+                        add(AtomTestHelpers.esHit("service-uuid-1", AtomTestHelpers.SERVICE_SOURCE))
                     },
                 )
 
@@ -137,8 +134,8 @@ class AtomRoutesTest {
                 assertEquals(HttpStatusCode.NotFound, status)
             }
             val esQuery = Json.parseToJsonElement(captured.captured).jsonObject
-            // the has_atom_download restriction is always applied...
-            assertContains(esQuery.toString(), """"t011_obj_serv.has_atom_download"""")
+            // the download service restriction is always applied...
+            assertContains(esQuery.toString(), """"ingrid.document_type"""")
             // ...and the search term is translated, while the iBus meta term is dropped
             assertContains(esQuery.toString(), """"query":"wasser"""")
             assertFalse(esQuery.toString().contains("iplugs"))
@@ -149,8 +146,14 @@ class AtomRoutesTest {
         addWrapper { client, esMock ->
             coEvery { esMock.search(any()) } returnsMany
                 listOf(
-                    SearchResult(1, buildJsonArray { add(AtomTestHelpers.esHit("service-uuid-1", AtomTestHelpers.SERVICE_IDF)) }),
-                    SearchResult(1, buildJsonArray { add(AtomTestHelpers.esHit("dataset-uuid-1", AtomTestHelpers.DATASET_IDF)) }),
+                    SearchResult(
+                        1,
+                        buildJsonArray { add(AtomTestHelpers.esHit("service-uuid-1", AtomTestHelpers.SERVICE_SOURCE)) },
+                    ),
+                    SearchResult(
+                        1,
+                        buildJsonArray { add(AtomTestHelpers.esHit("dataset-uuid-1", AtomTestHelpers.DATASET_SOURCE)) },
+                    ),
                 )
 
             client.get("/atom/service/service-uuid-1").apply {
@@ -169,8 +172,14 @@ class AtomRoutesTest {
                 // georss polygon from the bounding box
                 assertContains(body, "<georss:polygon>49.5 5.5 50.5 5.5 50.5 6.5 49.5 6.5 49.5 5.5</georss:polygon>")
                 // spatial dataset identifier from the citation identifier
-                assertContains(body, "<inspire_dls:spatial_dataset_identifier_code>dataset-1</inspire_dls:spatial_dataset_identifier_code>")
-                assertContains(body, "<inspire_dls:spatial_dataset_identifier_namespace>https://example.org/datasets</inspire_dls:spatial_dataset_identifier_namespace>")
+                assertContains(
+                    body,
+                    "<inspire_dls:spatial_dataset_identifier_code>dataset-1</inspire_dls:spatial_dataset_identifier_code>",
+                )
+                assertContains(
+                    body,
+                    "<inspire_dls:spatial_dataset_identifier_namespace>https://example.org/datasets</inspire_dls:spatial_dataset_identifier_namespace>",
+                )
             }
         }
 
@@ -187,7 +196,10 @@ class AtomRoutesTest {
     fun testDatasetFeed() =
         addWrapper { client, esMock ->
             coEvery { esMock.search(any()) } returns
-                SearchResult(1, buildJsonArray { add(AtomTestHelpers.esHit("dataset-uuid-1", AtomTestHelpers.DATASET_IDF)) })
+                SearchResult(
+                    1,
+                    buildJsonArray { add(AtomTestHelpers.esHit("dataset-uuid-1", AtomTestHelpers.DATASET_SOURCE)) },
+                )
 
             client.get("/atom/dataset/service-uuid-1?datasetUuid=dataset-uuid-1").apply {
                 assertEquals(HttpStatusCode.OK, status)
@@ -223,7 +235,10 @@ class AtomRoutesTest {
     fun testGetDatasetRedirectsToSingleLink() =
         addWrapper(followRedirects = false) { client, esMock ->
             coEvery { esMock.search(any()) } returns
-                SearchResult(1, buildJsonArray { add(AtomTestHelpers.esHit("dataset-uuid-1", AtomTestHelpers.DATASET_IDF)) })
+                SearchResult(
+                    1,
+                    buildJsonArray { add(AtomTestHelpers.esHit("dataset-uuid-1", AtomTestHelpers.DATASET_SOURCE)) },
+                )
 
             client.get("/atom/get-dataset/service-uuid-1?datasetUuid=dataset-uuid-1").apply {
                 assertEquals(HttpStatusCode.Found, status)
@@ -259,12 +274,24 @@ class AtomRoutesTest {
             coEvery { esMock.search(any()) } returnsMany
                 listOf(
                     // 1. lookup of the service document for the description
-                    SearchResult(1, buildJsonArray { add(AtomTestHelpers.esHit("service-uuid-1", AtomTestHelpers.SERVICE_IDF)) }),
+                    SearchResult(
+                        1,
+                        buildJsonArray { add(AtomTestHelpers.esHit("service-uuid-1", AtomTestHelpers.SERVICE_SOURCE)) },
+                    ),
                     // 2. lookup of the service document when the service feed is produced
-                    SearchResult(1, buildJsonArray { add(AtomTestHelpers.esHit("service-uuid-1", AtomTestHelpers.SERVICE_IDF)) }),
+                    SearchResult(
+                        1,
+                        buildJsonArray { add(AtomTestHelpers.esHit("service-uuid-1", AtomTestHelpers.SERVICE_SOURCE)) },
+                    ),
                     // 3. coupled resources of the service feed
-                    SearchResult(1, buildJsonArray { add(AtomTestHelpers.esHit("dataset-uuid-1", AtomTestHelpers.DATASET_IDF)) }),
-                    SearchResult(1, buildJsonArray { add(AtomTestHelpers.esHit("dataset-uuid-1", AtomTestHelpers.DATASET_IDF)) }),
+                    SearchResult(
+                        1,
+                        buildJsonArray { add(AtomTestHelpers.esHit("dataset-uuid-1", AtomTestHelpers.DATASET_SOURCE)) },
+                    ),
+                    SearchResult(
+                        1,
+                        buildJsonArray { add(AtomTestHelpers.esHit("dataset-uuid-1", AtomTestHelpers.DATASET_SOURCE)) },
+                    ),
                 )
 
             client.get("/atom/opensearch-description/service-uuid-1").apply {
@@ -296,9 +323,9 @@ class AtomRoutesTest {
             }
             val esQuery = Json.parseToJsonElement(captured.captured).jsonObject
             val queryString = esQuery.toString()
-            // the search searches the document id and the org_obj_id field
+            // the search searches the document id and the id field
             assertContains(queryString, """"terms":{"_id":["uuid-1"]}""")
-            assertContains(queryString, """"t01_object.org_obj_id":["uuid-1"]""")
+            assertContains(queryString, """"terms":{"id":["uuid-1"]}""")
         }
 
     private fun addWrapper(
@@ -328,18 +355,13 @@ class AtomRoutesTest {
     }
 }
 
-/** A sample IDF document with two download links. */
-private val DATASET_IDF_MULTI_LINK: String =
-    AtomTestHelpers.DATASET_IDF.replace(
-        "</gmd:onLine>",
+/** A sample index document with two download links. */
+private val DATASET_IDF_MULTI_LINK =
+    AtomTestHelpers.datasetSource(
         """
-        </gmd:onLine>
-        <gmd:onLine>
-            <gmd:CI_OnlineResource>
-              <gmd:linkage><gmd:URL>https://example.org/data/dataset-1.gml</gmd:URL></gmd:linkage>
-              <gmd:function><gmd:CI_OnLineFunctionCode codeListValue="download"/></gmd:function>
-              <gmd:name><gco:CharacterString>GML download</gco:CharacterString></gmd:name>
-            </gmd:CI_OnlineResource>
-        </gmd:onLine>
+        [
+          { "type": "download", "title": "Dataset download", "url": "https://example.org/data/dataset-1.zip" },
+          { "type": "Download of data", "title": "GML download", "url": "https://example.org/data/dataset-1.gml" }
+        ]
         """.trimIndent(),
     )

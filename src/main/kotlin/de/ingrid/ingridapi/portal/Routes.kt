@@ -3,7 +3,6 @@ package de.ingrid.ingridapi.portal
 import de.ingrid.ingridapi.core.services.ElasticsearchService
 import de.ingrid.ingridapi.core.services.SearchResult
 import de.ingrid.ingridapi.portal.model.Catalog
-import de.ingrid.ingridapi.portal.model.CatalogsResult
 import de.ingrid.ingridapi.portal.model.ResponseHierarchy
 import de.ingrid.ingridapi.portal.services.CatalogService
 import io.github.smiley4.ktoropenapi.config.descriptors.ValueExampleDescriptor
@@ -15,7 +14,6 @@ import io.github.smiley4.ktorswaggerui.swaggerUI
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
 import io.ktor.server.plugins.di.dependencies
-import io.ktor.server.plugins.di.resolve
 import io.ktor.server.request.receiveText
 import io.ktor.server.response.respond
 import io.ktor.server.routing.routing
@@ -40,9 +38,10 @@ fun Application.configurePortalRouting() {
                         example(
                             ValueExampleDescriptor(
                                 name = "Match all documents",
-                                value = mapOf(
-                                    "query" to mapOf("match_all" to emptyMap<String, Any>())
-                                ),
+                                value =
+                                    mapOf(
+                                        "query" to mapOf("match_all" to emptyMap<String, Any>()),
+                                    ),
                                 description = "Example Elasticsearch query that matches all documents",
                             ),
                         )
@@ -108,7 +107,9 @@ fun Application.configurePortalRouting() {
                 val elastic = dependencies.resolve<ElasticsearchService>()
                 val catalogService = dependencies.resolve<CatalogService>()
                 val response = elastic.search(getHierarchy(index, parentUuid))
-                val result = catalogService.convertCatalogHierarchyResponse(response)
+                val ids = catalogService.hierarchyIds(response)
+                val childrenCount = if (ids.isEmpty()) null else elastic.search(getChildrenCount(index, ids))
+                val result = catalogService.convertCatalogHierarchyResponse(response, childrenCount)
                 call.respond(result)
             }
         }

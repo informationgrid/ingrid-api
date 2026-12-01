@@ -23,7 +23,7 @@ class OpensearchDescriptionProducer(
         urlBuilder: AtomUrlBuilder,
     ): OpensearchDescription? {
         log.debug { "Build opensearch description for service: ${request.uuid}" }
-        val idfDoc = searchService.findDocumentByUuid(request.uuid) ?: return null
+        val indexDoc = searchService.findDocumentByUuid(request.uuid) ?: return null
 
         // make sure the short name is no longer than 16 chars, see INGRID-2351
         val shortName = "ATOM Download"
@@ -47,11 +47,7 @@ class OpensearchDescriptionProducer(
 
         return OpensearchDescription(
             shortName = shortName,
-            description =
-                IdfXml.getString(
-                    idfDoc,
-                    "//gmd:identificationInfo//gmd:abstract/gco:CharacterString",
-                ),
+            description = indexDoc.description,
             selfReferencingUrlTemplate =
                 OpensearchDescriptionUrl(
                     template = urlBuilder.opensearchDescription(request.uuid),
@@ -76,11 +72,7 @@ class OpensearchDescriptionProducer(
                     type = "application/atom+xml",
                     rel = "results",
                 ),
-            contact =
-                IdfXml.getString(
-                    idfDoc,
-                    "//gmd:identificationInfo//gmd:pointOfContact//gmd:contactInfo/gmd:CI_Contact/gmd:address/gmd:CI_Address/gmd:electronicMailAddress/gco:CharacterString",
-                ),
+            contact = indexDoc.contactValue(indexDoc.contact("pointOfContact"), "email"),
             longName = shortName,
             examples = examples,
             languages = listOf("de"),

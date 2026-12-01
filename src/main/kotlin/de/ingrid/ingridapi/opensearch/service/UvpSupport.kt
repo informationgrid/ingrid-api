@@ -1,5 +1,6 @@
 package de.ingrid.ingridapi.opensearch.service
 
+import de.ingrid.ingridapi.core.services.IndexDocument
 import de.ingrid.ingridapi.core.services.asSafeString
 import io.ktor.server.config.ApplicationConfig
 
@@ -22,7 +23,7 @@ data class UvpChannelConfig(
  *   `opensearch:itemsPerPage`, `opensearch:Query`) are replaced by a channel `pubDate` with
  *   the modification time of the most recent hit and by optional `language`/`copyright`
  *   elements
- * - every item additionally contains `guid`, `author` (from `uvp_address`), `pubDate` and
+ * - every item additionally contains `guid`, `author` (from the first contact), `pubDate` and
  *   `uvp:latest-phase` (mapped from the last entry of `uvp_steps`)
  * - the `relevance:score` element is omitted
  *
@@ -34,7 +35,6 @@ data class UvpChannelConfig(
  *    `uvp` parameter from the Swagger description of the query endpoint.
  */
 object UvpSupport {
-
     /** The legacy request parameter that activates the UVP behaviour (`uvp=1`). */
     const val REQUEST_PARAM = "uvp"
 
@@ -42,11 +42,8 @@ object UvpSupport {
 
     const val NAMESPACE_URI = "http://www.uvp-verbund.de/opensearch/extension/1.0"
 
-    /** Document field with the UVP phases of the procedure, joined with ", ". */
+    /** TODO: The new index schema has no UVP phase field; confirm whether to drop this extension. */
     const val FIELD_STEPS = "uvp_steps"
-
-    /** Document field with the responsible address of the UVP procedure. */
-    const val FIELD_ADDRESS = "uvp_address"
 
     private val PHASES =
         mapOf(
@@ -93,7 +90,8 @@ object UvpSupport {
         sb: StringBuilder,
     ) {
         sb.append("<guid>${xmlEscape(hit.id)}</guid>")
-        sb.append("<author>${xmlEscape(hit.source[FIELD_ADDRESS].asSafeString())}</author>")
+        val contact = IndexDocument(hit.source).contact("pointOfContact")
+        sb.append("<author>${xmlEscape(contact?.get("name").asSafeString())}</author>")
         val modTime = lastModifiedOf(hit)
         if (modTime.isNotEmpty()) sb.append("<pubDate>${xmlEscape(modTime)}</pubDate>")
         val steps = hit.source[FIELD_STEPS].asSafeString()

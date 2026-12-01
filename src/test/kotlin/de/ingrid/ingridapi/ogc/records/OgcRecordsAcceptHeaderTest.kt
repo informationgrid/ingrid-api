@@ -241,21 +241,14 @@ class OgcRecordsAcceptHeaderTest {
                 configureOgcRecordsRouting()
             }
 
-            val idfXml =
-                """
-                <idf:idfMdMetadata xmlns:idf="http://www.portalu.de/IDF/1.0" uuid="test-uuid" id="test-id">
-                    <idf:idfResponsibleParty>
-                        <idf:individualName>John Doe</idf:individualName>
-                    </idf:idfResponsibleParty>
-                </idf:idfMdMetadata>
-                """.trimIndent()
+            val isoXml = """<gmd:MD_Metadata xmlns:gmd="http://www.isotc211.org/2005/gmd" uuid="test-uuid"/>"""
 
             coEvery { recordsService.getRecord("test-id", "record-id") } returns
                 JsonObject(
                     mapOf(
                         "title" to JsonPrimitive("Record Title"),
                         "description" to JsonPrimitive("Record Description"),
-                        "idf" to JsonPrimitive(idfXml),
+                        "exports" to JsonObject(mapOf("iso" to JsonPrimitive(isoXml))),
                     ),
                 )
 

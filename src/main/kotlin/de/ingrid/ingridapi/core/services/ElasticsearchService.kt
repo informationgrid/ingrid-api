@@ -25,9 +25,6 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonArray
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -139,41 +136,57 @@ open class ElasticsearchService(
         put("field", field)
     }
 
-    private fun geoShapeEnvelope(
+    // Use plain Kotlin maps/lists here: kotlinx JsonElements are not serialized correctly by the JsonDsl.
+    // The parent object of the geometry field (e.g. "spatial") is mapped as "nested", so the
+    // geo_shape query must be wrapped in a nested query, otherwise it never matches.
+    internal fun geoShapeEnvelope(
         field: String,
         bbox: List<Double>,
-    ): ESQuery =
-        ESQuery("geo_shape").apply {
-            put(
-                field,
-                buildJsonObject {
-                    put(
-                        "shape",
-                        buildJsonObject {
-                            put("type", "envelope")
-                            put(
-                                "coordinates",
-                                buildJsonArray {
-                                    add(
-                                        buildJsonArray {
-                                            add(JsonPrimitive(bbox[0]))
-                                            add(JsonPrimitive(bbox[3]))
-                                        },
-                                    )
-                                    add(
-                                        buildJsonArray {
-                                            add(JsonPrimitive(bbox[2]))
-                                            add(JsonPrimitive(bbox[1]))
-                                        },
-                                    )
-                                },
-                            )
-                        },
-                    )
-                    put("relation", "intersects")
-                },
-            )
+    ): ESQuery {
+        val (minLon, minLat, maxLon, maxLat) = normalizeBbox(bbox)
+        val geoShape =
+            ESQuery("geo_shape").apply {
+                put(
+                    field,
+                    mapOf(
+                        "shape" to
+                            mapOf(
+                                "type" to "envelope",
+                                "coordinates" to
+                                    listOf(
+                                        listOf(minLon, maxLat),
+                                        listOf(maxLon, minLat),
+                                    ),
+                            ),
+                        "relation" to "intersects",
+                    ),
+                )
+            }
+        val nestedPath = field.substringBeforeLast('.', "")
+        if (nestedPath.isEmpty()) return geoShape
+        return ESQuery("nested").apply {
+            put("path", nestedPath)
+            put("ignore_unmapped", true)
+            put("query", geoShape.wrapWithName())
         }
+    }
+
+    /**
+     * Converts a bbox (minLon,minLat,maxLon,maxLat or minLon,minLat,minZ,maxLon,maxLat,maxZ) into
+     * a 2D bbox [minLon, minLat, maxLon, maxLat]. Inverted latitudes are swapped. If both latitudes
+     * and longitudes are inverted, the corners were given in reverse order and are swapped. A bbox
+     * with only minLon > maxLon is kept as is, since it describes a box crossing the antimeridian.
+     */
+    internal fun normalizeBbox(bbox: List<Double>): List<Double> {
+        val (minLon, minLat, maxLon, maxLat) =
+            if (bbox.size >= 6) listOf(bbox[0], bbox[1], bbox[3], bbox[4]) else bbox.take(4)
+        if (minLat <= maxLat) return listOf(minLon, minLat, maxLon, maxLat)
+        return if (minLon > maxLon) {
+            listOf(maxLon, maxLat, minLon, minLat)
+        } else {
+            listOf(minLon, maxLat, maxLon, minLat)
+        }
+    }
 
     suspend fun getIndexDocument(
         id: String,

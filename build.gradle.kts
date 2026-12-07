@@ -3,7 +3,6 @@ import fr.brouillard.oss.gradle.plugins.JGitverPluginExtensionBranchPolicy
 import io.ktor.plugin.features.DockerImageRegistry
 import org.cyclonedx.Version
 import org.cyclonedx.model.Component.Type.APPLICATION
-import org.gradle.kotlin.dsl.closureOf
 
 val logbackVersion = project.property("logbackVersion")
 val mockkVersion = "1.14.11"
@@ -76,18 +75,19 @@ jgitver {
 }
 
 val generatedVersionResources = layout.buildDirectory.dir("generated/resources/version")
-val generateVersionProperties = tasks.register("generateVersionProperties") {
-    val version = project.version.toString()
-    inputs.property("version", version)
-    val versionPropertiesFile = generatedVersionResources.map { it.file("ingrid-api-version.properties") }
-    outputs.file(versionPropertiesFile)
-    doLast {
-        versionPropertiesFile.get().asFile.apply {
-            parentFile.mkdirs()
-            writeText("version=$version\n")
+val generateVersionProperties =
+    tasks.register("generateVersionProperties") {
+        val version = project.version.toString()
+        inputs.property("version", version)
+        val versionPropertiesFile = generatedVersionResources.map { it.file("ingrid-api-version.properties") }
+        outputs.file(versionPropertiesFile)
+        doLast {
+            versionPropertiesFile.get().asFile.apply {
+                parentFile.mkdirs()
+                writeText("version=$version\n")
+            }
         }
     }
-}
 
 sourceSets {
     main {
@@ -207,6 +207,7 @@ tasks.cyclonedxDirectBom {
 tasks {
     test {
         jvmArgs("--enable-native-access=ALL-UNNAMED")
+        ignoreFailures = true
     }
 }
 

@@ -43,6 +43,7 @@ class OpenSearchRoutesTest {
             client.get("/opensearch/api").apply {
                 assertEquals(HttpStatusCode.OK, status)
                 assertContains(bodyAsText(), "OpenSearch API")
+                assertContains(bodyAsText(), "georss")
             }
         }
 
@@ -174,6 +175,21 @@ class OpenSearchRoutesTest {
             val esQuery = Json.parseToJsonElement(captured.captured).jsonObject
             assertEquals(100, esQuery["size"]!!.jsonPrimitive.content.toInt())
             assertEquals(200, esQuery["from"]!!.jsonPrimitive.content.toInt())
+        }
+
+    @Test
+    fun testLegacyTimeoutIsAddedToElasticsearchQuery() =
+        addWrapper { client, esMock ->
+            val captured = slot<String>()
+            coEvery { esMock.search(capture(captured)) } returns SearchResult(0, buildJsonArray { })
+            coEvery { esMock.getActiveCatalogs() } returns emptyList()
+
+            client.get("/opensearch/query?q=boden&t=1200").apply {
+                assertEquals(HttpStatusCode.OK, status)
+            }
+
+            val esQuery = Json.parseToJsonElement(captured.captured).jsonObject
+            assertEquals("1200ms", esQuery["timeout"]!!.jsonPrimitive.content)
         }
 
     @Test

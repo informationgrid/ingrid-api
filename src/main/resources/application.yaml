@@ -53,7 +53,7 @@ ktor:
     queryExtension: "$ATOM_QUERY_EXTENSION:"
     supportedLanguages: "$ATOM_SUPPORTED_LANGUAGES:de"
   dcat:
-    basequery: "$DCAT_BASEQUERY:"
+    basequery: "$DCAT_BASEQUERY:datatype:metadata (t04_search.searchterm:opendata OR t04_search.searchterm:opendataident OR keywords.term:opendata)"
     contributor_id: "$DCAT_CONTRIBUTOR_ID:http://dcat-ap.de/def/contributors/NUMIS"
     catalog:
       publisher:

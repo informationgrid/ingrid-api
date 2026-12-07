@@ -69,6 +69,7 @@ object RssRenderer {
      *   the links of the items
      * @param uvpChannelConfig the UVP-specific channel settings, only used when the request
      *   activates the UVP mode
+     * @param legacyConfig the metadata access URL used by the legacy InGrid item fields
      */
     fun render(
         params: OpenSearchParams,
@@ -78,6 +79,7 @@ object RssRenderer {
         channelDescription: String,
         detailsUrlTemplate: String,
         uvpChannelConfig: UvpChannelConfig = UvpChannelConfig(),
+        legacyConfig: LegacyConfig = LegacyConfig(),
     ): String {
         // --- UVP: single switch for the UVP-specific response behaviour ---
         val uvpRequested = UvpSupport.isRequested(params)
@@ -88,6 +90,8 @@ object RssRenderer {
                 """ xmlns:ingrid="http://www.portalu.de/opensearch/extension/1.0"""" +
                 // --- UVP: the uvp namespace is only needed in UVP mode ---
                 (if (uvpRequested) UvpSupport.namespaceDeclaration() else "") +
+                // --- LEGACY: declare GeoRSS only when the legacy parameter requests it ---
+                LegacySupport.namespaceDeclarations(params.legacy) +
                 """ version="2.0">"""
 
         val sb = StringBuilder()
@@ -108,7 +112,7 @@ object RssRenderer {
         }
 
         for (hit in result.hits) {
-            renderItem(sb, params, result, hit, baseUrl, selfUrl, detailsUrlTemplate)
+            renderItem(sb, params, result, hit, baseUrl, selfUrl, detailsUrlTemplate, legacyConfig)
         }
 
         sb.append("</channel></rss>")
@@ -123,10 +127,15 @@ object RssRenderer {
         baseUrl: String,
         selfUrl: String,
         detailsUrlTemplate: String,
+        legacyConfig: LegacyConfig,
     ) {
         sb.append("<item>")
         sb.append("<title>${xmlEscape(itemTitle(hit))}</title>")
-        sb.append("<link>${xmlEscape(itemLink(hit, result, baseUrl, selfUrl, detailsUrlTemplate))}</link>")
+        // --- LEGACY: xml=1 links back to the old OpenSearch query endpoint ---
+        val legacyItemLink =
+            LegacySupport.itemLink(params.legacy, baseUrl, hit.id, result.plugIdByIndex[hit.index])
+        val itemLink = legacyItemLink ?: itemLink(hit, result, baseUrl, selfUrl, detailsUrlTemplate)
+        sb.append("<link>${xmlEscape(itemLink)}</link>")
         sb.append("<description>${xmlEscape(itemDescription(hit))}</description>")
         if (UvpSupport.isRequested(params)) {
             // --- UVP: the UVP item elements replace the relevance score ---
@@ -141,6 +150,9 @@ object RssRenderer {
         if (modified.isNotEmpty()) {
             sb.append("<ingrid:last-modified>${xmlEscape(modified)}</ingrid:last-modified>")
         }
+        // --- LEGACY: emit optional InGrid and GeoRSS item extensions ---
+        LegacySupport.renderIngridElements(hit, result.plugIdByIndex[hit.index], params.legacy, legacyConfig, sb)
+        if (params.legacy.georss) LegacySupport.renderGeoRss(hit, sb)
         sb.append("</item>")
     }
 

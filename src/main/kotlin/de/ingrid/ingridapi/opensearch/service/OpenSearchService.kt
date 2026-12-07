@@ -19,6 +19,8 @@ data class OpenSearchParams(
     val channelTitle: String? = null,
     /** Whether the UVP-specific response format is requested (legacy parameter `uvp=1`). */
     val withUvp: Boolean = false,
+    /** Legacy request parameters, isolated in [LegacySupport]. */
+    val legacy: LegacyParams = LegacyParams(),
 )
 
 /** One hit of an OpenSearch search result. */
@@ -41,6 +43,8 @@ data class OpenSearchResult(
     val hits: List<OpenSearchHit>,
     /** Maps an Elasticsearch index name to the name of its data source (catalog). */
     val dataSourceByIndex: Map<String, String>,
+    /** Maps an Elasticsearch index name to the InGrid plug id for legacy responses. */
+    val plugIdByIndex: Map<String, String> = emptyMap(),
 )
 
 /**
@@ -60,11 +64,13 @@ class OpenSearchService(
         val parsedQuery = IngridQueryParser.parse(params.query)
         val from = (params.page - 1) * params.hitsPerPage
         val esQuery = EsQueryBuilder.build(parsedQuery, from, params.hitsPerPage)
-        val searchResult: SearchResult = esService.search(esQuery.toString())
+        // --- LEGACY: carry `t` through as an Elasticsearch timeout, with the old maximum ---
+        val legacyEsQuery = LegacySupport.applyTimeout(esQuery, params.legacy)
+        val searchResult: SearchResult = esService.search(legacyEsQuery.toString())
 
+        val catalogs = esService.getActiveCatalogs()
         val dataSourceByIndex =
-            esService
-                .getActiveCatalogs()
+            catalogs
                 .mapNotNull { catalog ->
                     val index = catalog["linkedIndex"]?.jsonPrimitive?.content
                     val dataSource =
@@ -74,6 +80,13 @@ class OpenSearchService(
                             ?.jsonPrimitive
                             ?.content
                     if (index != null && dataSource != null) index to dataSource else null
+                }.toMap()
+        val plugIdByIndex =
+            catalogs
+                .mapNotNull { catalog ->
+                    val index = catalog["linkedIndex"]?.jsonPrimitive?.content
+                    val plugId = catalog["plugId"]?.jsonPrimitive?.content
+                    if (index != null && plugId != null) index to plugId else null
                 }.toMap()
 
         val hits =
@@ -87,6 +100,6 @@ class OpenSearchService(
                 )
             }
 
-        return OpenSearchResult(searchResult.totalHits, hits, dataSourceByIndex)
+        return OpenSearchResult(searchResult.totalHits, hits, dataSourceByIndex, plugIdByIndex)
     }
 }

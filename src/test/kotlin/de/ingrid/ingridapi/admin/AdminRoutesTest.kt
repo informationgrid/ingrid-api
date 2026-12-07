@@ -502,7 +502,10 @@ class AdminRoutesTest {
                 assertTrue(body.contains("Interne Indizes verstecken"), "Should show the internal-index option")
                 assertTrue(body.contains("id=\"hide-internal\""), "Should identify the hide-internal switch")
                 assertTrue(body.contains("checked"), "Should enable hiding internal indices by default")
-                assertTrue(body.contains("class=\"compact-list hide-internal\""), "Should hide internal indices by default")
+                assertTrue(
+                    body.contains("class=\"compact-list hide-internal\""),
+                    "Should hide internal indices by default",
+                )
                 assertTrue(body.contains("class=\"compact-row-container internal\""), "Should mark internal index rows")
                 // Both datasources should be grouped under the same index
                 assertTrue(
@@ -518,7 +521,10 @@ class AdminRoutesTest {
                 // Should have search links for each datasource (without index filtering)
                 assertTrue(body.contains("Search in Data Source 1"), "Should have search link for Data Source 1")
                 assertTrue(body.contains("Search in Data Source 2"), "Should have search link for Data Source 2")
-                assertTrue(body.contains("collection.name:Data+Source+1"), "Search link should use field search syntax")
+                assertTrue(
+                    body.contains("collection.name:%22Data+Source+1%22"),
+                    "Search link should use field search syntax",
+                )
             }
         }
 

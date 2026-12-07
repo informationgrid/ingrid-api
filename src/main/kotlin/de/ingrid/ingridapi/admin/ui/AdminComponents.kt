@@ -1,7 +1,27 @@
 package de.ingrid.ingridapi.admin.ui
 
 import de.ingrid.ingridapi.core.services.IngridMetaEntry
-import kotlinx.html.*
+import kotlinx.html.ButtonType
+import kotlinx.html.FlowContent
+import kotlinx.html.FormMethod
+import kotlinx.html.a
+import kotlinx.html.article
+import kotlinx.html.button
+import kotlinx.html.code
+import kotlinx.html.details
+import kotlinx.html.div
+import kotlinx.html.form
+import kotlinx.html.h4
+import kotlinx.html.hiddenInput
+import kotlinx.html.li
+import kotlinx.html.nav
+import kotlinx.html.onClick
+import kotlinx.html.pre
+import kotlinx.html.span
+import kotlinx.html.strong
+import kotlinx.html.style
+import kotlinx.html.summary
+import kotlinx.html.ul
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
@@ -93,7 +113,7 @@ object AdminComponents {
                                 a(
                                     classes = "search-icon",
                                     href = "$root/admin/search?q=collection.name:${java.net.URLEncoder.encode(
-                                        dsName,
+                                        "\"$dsName\"",
                                         "UTF-8",
                                     )}",
                                 ) {

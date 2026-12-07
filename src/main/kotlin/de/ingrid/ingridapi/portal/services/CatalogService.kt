@@ -1,6 +1,7 @@
 package de.ingrid.ingridapi.portal.services
 
 import de.ingrid.ingridapi.core.services.SearchResult
+import de.ingrid.ingridapi.core.services.flattenKeys
 import de.ingrid.ingridapi.portal.model.Catalog
 import de.ingrid.ingridapi.portal.model.CatalogsResult
 import de.ingrid.ingridapi.portal.model.HitSource
@@ -40,7 +41,7 @@ class CatalogService {
     fun convertCatalogHierarchyResponse(response: SearchResult): List<ResponseHierarchy> {
         val json = Json { ignoreUnknownKeys = true }
         return response.hits.map {
-            val source = it.jsonObject["_source"]!!
+            val source = it.jsonObject["_source"]!!.jsonObject.flattenKeys()
             val hit = json.decodeFromJsonElement<HitSource>(source)
             val hasChildren = determineHasChildren(hit, source)
             val isAddress = hit.getDatatype().any { datatype -> datatype == "address" }

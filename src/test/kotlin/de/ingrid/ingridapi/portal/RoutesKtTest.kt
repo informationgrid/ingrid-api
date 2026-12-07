@@ -13,8 +13,6 @@ import io.ktor.client.request.get
 import io.ktor.client.request.post
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
-import io.ktor.server.application.install
-import io.ktor.server.plugins.di.DI
 import io.ktor.server.plugins.di.dependencies
 import io.ktor.server.plugins.di.provide
 import io.ktor.server.testing.ApplicationTestBuilder
@@ -73,6 +71,44 @@ class RoutesKtTest {
         }
 
     @Test
+    fun testGetPortalCatalogsWithNestedCollectionName() =
+        appWrapper { client, esMock ->
+            coEvery { esMock.search(any()) } returns
+                createSearchResult(
+                    "[]",
+                    """{
+  "catalogs": {
+    "buckets": [
+      {
+        "key": "aaa",
+        "info": {
+          "hits": {
+            "hits": [
+              {
+                "_source": {
+                  "collection": { "name": "nested name" },
+                  "partner": ["he"],
+                  "datatype": ["www"]
+                }
+              }
+            ]
+          }
+        }
+      }
+    ]
+  }
+}""",
+                )
+
+            client.get("portal/catalogs").apply {
+                assertEquals(HttpStatusCode.OK, status)
+                val catalogs = body<List<Catalog>>()
+                assertEquals(1, catalogs.size)
+                assertEquals(Catalog("aaa", "nested name", listOf("he"), false, false), catalogs[0])
+            }
+        }
+
+    @Test
     fun testGetPortalCatalogsIdHierarchyEmpty() =
         appWrapper { client, esMock ->
             coEvery { esMock.search(any()) } returns createSearchResult("[]")
@@ -107,6 +143,36 @@ class RoutesKtTest {
                 val result = body<List<ResponseHierarchy>>()
                 assertEquals(1, result.size)
                 assertEquals(listOf(ResponseHierarchy("1", "doc1", "0", false, false)), result)
+            }
+        }
+
+    @Test
+    fun testGetPortalCatalogsIdHierarchyWithNestedFields() =
+        appWrapper { client, esMock ->
+            coEvery { esMock.search(any()) } returns
+                createSearchResult(
+                    """
+                            [
+                              {
+                                "_id": "1",
+                                "_source": {
+                                  "title": "doc1",
+                                  "t01_object": { "obj_class": "0" },
+                                  "children": {
+                                    "object_node": { "obj_uuid": "child-1" }
+                                  },
+                                  "isfolder": "false"
+                                }
+                              }
+                            ]
+                            """,
+                )
+            client.get("/portal/catalogs/test-catalog/hierarchy").apply {
+                assertEquals(HttpStatusCode.OK, status)
+                assertEquals(
+                    listOf(ResponseHierarchy("1", "doc1", "0", true, false)),
+                    body<List<ResponseHierarchy>>(),
+                )
             }
         }
 

@@ -1,10 +1,13 @@
 package de.ingrid.ingridapi.portal.model
 
+import de.ingrid.ingridapi.core.services.flattenKeys
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNames
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.JsonTransformingSerializer
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -31,10 +34,17 @@ data class Source(
         }
 }
 
+private object FlattenedSourceSerializer : JsonTransformingSerializer<Source>(Source.serializer()) {
+    override fun transformDeserialize(element: JsonElement): JsonElement =
+        (element as? JsonObject)?.flattenKeys() ?: element
+}
+
 @OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class Hit(
-    @JsonNames("_source") val source: Source,
+    @JsonNames("_source")
+    @Serializable(with = FlattenedSourceSerializer::class)
+    val source: Source,
 )
 
 @Serializable
@@ -89,7 +99,7 @@ data class HitSource(
             val personString =
                 buildString {
                     if (personTitleString.trim().isNotEmpty()) {
-                        append("$personTitleString")
+                        append(personTitleString)
                     }
 
                     if (firstNameString.trim().isNotEmpty()) {

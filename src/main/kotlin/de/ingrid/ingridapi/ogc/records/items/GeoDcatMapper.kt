@@ -2,6 +2,7 @@ package de.ingrid.ingridapi.ogc.records.items
 
 import de.ingrid.ingridapi.atom.service.IdfXml
 import de.ingrid.ingridapi.core.services.asSafeString
+import de.ingrid.ingridapi.core.services.getPath
 import io.github.oshai.kotlinlogging.KotlinLogging.logger
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -1151,10 +1152,7 @@ internal object GeoDcatMapper {
         record: JsonObject,
         key: String,
     ): List<String> {
-        val direct = record[key]
-        var nested: JsonElement? = record
-        key.split('.').forEach { part -> nested = (nested as? JsonObject)?.get(part) }
-        val value = direct ?: nested
+        val value = record.getPath(key)
         return when (value) {
             is JsonArray -> value.flatMap { element -> elementStrings(element) }
             null -> emptyList()

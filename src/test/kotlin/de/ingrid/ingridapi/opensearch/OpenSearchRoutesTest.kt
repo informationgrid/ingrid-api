@@ -9,7 +9,6 @@ import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.plugins.di.dependencies
-import io.ktor.server.plugins.di.provide
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import io.mockk.coEvery
@@ -86,6 +85,10 @@ class OpenSearchRoutesTest {
                                         buildJsonObject {
                                             put("title", "Record 1")
                                             put("description", "Description 1")
+                                            put(
+                                                "t01_object",
+                                                buildJsonObject { put("mod_time", JsonPrimitive(1754438400000)) },
+                                            )
                                         },
                                     )
                                 },
@@ -116,6 +119,7 @@ class OpenSearchRoutesTest {
                 assertContains(body, """<opensearch:Query role="request" searchTerms="boden"/>""")
                 assertContains(body, "<title>Record 1</title>")
                 assertContains(body, "<description>Description 1</description>")
+                assertContains(body, "<ingrid:last-modified>2025-08-06T02:00:00+02:00</ingrid:last-modified>")
                 assertContains(body, "<relevance:score>1.5</relevance:score>")
                 assertContains(body, "<ingrid:docuuid>record-1</ingrid:docuuid>")
                 assertContains(body, "<ingrid:source>test-catalog</ingrid:source>")

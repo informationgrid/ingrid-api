@@ -39,5 +39,11 @@ fun Application.configureSwagger() {
                     "Lists download services as Atom feeds and provides the download links of their datasets."
             }
         }
+        spec("dcat-ap") {
+            info {
+                title = "DCAT-AP.de API"
+                description = "Generated DCAT-AP.de RDF/XML documents from all active indices."
+            }
+        }
     }
 }

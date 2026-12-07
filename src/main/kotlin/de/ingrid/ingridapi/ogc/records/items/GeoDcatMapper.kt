@@ -33,12 +33,19 @@ internal object GeoDcatMapper {
 
     internal fun storedRdf(record: JsonObject): String? =
         when (val value = record["rdf"]) {
-            is JsonPrimitive -> value.takeIf { it.isString }?.contentOrNull?.let(::normalizeStoredRdf)
-            is JsonArray ->
+            is JsonPrimitive -> {
+                value.takeIf { it.isString }?.contentOrNull?.let(::normalizeStoredRdf)
+            }
+
+            is JsonArray -> {
                 value.firstNotNullOfOrNull { element ->
                     (element as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull?.let(::normalizeStoredRdf)
                 }
-            else -> null
+            }
+
+            else -> {
+                null
+            }
         }
 
     private fun normalizeStoredRdf(rdf: String): String? =
@@ -97,10 +104,11 @@ internal object GeoDcatMapper {
         limit: Int,
         offset: Int,
         bbox: String?,
+        format: String? = "geodcat",
     ) {
         model.setNsPrefix("hydra", GeoDcatVocabulary.HYDRA)
         val collection =
-            model.createResource(buildPagingHref(itemsUrl, limit, offset, "geodcat", bbox))
+            model.createResource(buildPagingHref(itemsUrl, limit, offset, format, bbox))
         collection.addProperty(RDF.type, model.createResource(GeoDcatVocabulary.HYDRA + "PagedCollection"))
         collection.addProperty(
             model.createProperty(GeoDcatVocabulary.HYDRA + "totalItems"),
@@ -112,7 +120,7 @@ internal object GeoDcatMapper {
         )
         if (limit <= 0) return
 
-        createPagingLinks(itemsUrl, total, limit, offset, "geodcat", bbox).forEach { link ->
+        createPagingLinks(itemsUrl, total, limit, offset, format, bbox).forEach { link ->
             val propertyName =
                 when (link.rel) {
                     "first" -> "firstPage"

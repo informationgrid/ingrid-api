@@ -53,6 +53,7 @@ ktor:
     queryExtension: "$ATOM_QUERY_EXTENSION:"
     supportedLanguages: "$ATOM_SUPPORTED_LANGUAGES:de"
   dcat:
+    basequery: "$DCAT_BASEQUERY:"
     contributor_id: "$DCAT_CONTRIBUTOR_ID:http://dcat-ap.de/def/contributors/NUMIS"
     catalog:
       publisher:

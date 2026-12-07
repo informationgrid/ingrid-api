@@ -132,6 +132,43 @@ open class ElasticsearchService(
         }
     }
 
+    suspend fun getActiveIndexDocuments(
+        size: Int,
+        from: Int,
+        searchQuery: String? = null,
+    ): SearchResponse? {
+        val indices = getActiveIndices().joinToString(",")
+        if (indices.isEmpty()) return null
+
+        return client.search(indices, ignoreUnavailable = true) {
+            this.from = from
+            this.resultSize = size
+            val notFolder =
+                bool {
+                    should(
+                        term("isfolder", "false"),
+                        bool {
+                            mustNot(existsQuery("isfolder"))
+                        },
+                    )
+                }
+            query =
+                if (searchQuery.isNullOrBlank()) {
+                    notFolder
+                } else {
+                    bool {
+                        must(
+                            ESQuery("query_string").apply {
+                                put("query", searchQuery)
+                                put("default_operator", "AND")
+                            },
+                            notFolder,
+                        )
+                    }
+                }
+        }
+    }
+
     private fun existsQuery(field: String): ESQuery = ESQuery("exists").apply {
         put("field", field)
     }

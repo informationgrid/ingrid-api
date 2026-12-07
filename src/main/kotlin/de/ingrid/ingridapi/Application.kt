@@ -2,6 +2,7 @@ package de.ingrid.ingridapi
 
 import de.ingrid.ingridapi.admin.configureAdminRouting
 import de.ingrid.ingridapi.atom.configureAtomRouting
+import de.ingrid.ingridapi.dcatap.configureDcatApRouting
 import de.ingrid.ingridapi.ogc.records.configureOgcRecordsRouting
 import de.ingrid.ingridapi.opensearch.configureOpenSearchRouting
 import de.ingrid.ingridapi.plugins.configureCompression
@@ -47,6 +48,10 @@ fun Application.openSearch() {
 
 fun Application.atom() {
     configureAtomRouting()
+}
+
+fun Application.dcatAp() {
+    configureDcatApRouting()
 }
 
 fun Application.admin() {

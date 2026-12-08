@@ -29,12 +29,12 @@ fun Application.configureDcatApRouting() {
 
     routing {
         route("dcat-ap", { specName = "dcat-ap" }) {
-            route("api") { openApi("dcat-ap") }
-            route("swagger") {
-                swaggerUI("$root/dcat-ap/api")
+            route("api.json") {
+                openApi("dcat-ap")
             }
+            swaggerUI("$root/dcat-ap/api.json")
 
-            get({
+            get("search", {
                 description = "Returns generated DCAT-AP.de RDF/XML documents from active indices."
                 request {
                     queryParameter<String>("query") {

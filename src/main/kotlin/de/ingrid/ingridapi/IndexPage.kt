@@ -111,8 +111,8 @@ fun HTML.renderIndexPage(root: String) {
                     +"Generated DCAT-AP.de RDF/XML documents from active indices, optionally filtered by a query string."
                 }
                 div(classes = "api-links") {
-                    a(href = "$root/dcat-ap", classes = "button") { +"RDF/XML" }
-                    a(href = "$root/dcat-ap/swagger", classes = "button outline") { +"Swagger UI" }
+                    a(href = "$root/dcat-ap/search", classes = "button") { +"RDF/XML" }
+                    a(href = "$root/dcat-ap", classes = "button outline") { +"Swagger UI" }
                 }
             }
 

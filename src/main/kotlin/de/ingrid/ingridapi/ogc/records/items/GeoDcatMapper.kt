@@ -273,9 +273,11 @@ internal object GeoDcatMapper {
         addDistributions(model, resource, record, idf, baseUrl)
         if (isService) addServiceProperties(model, resource, record, idf, itemUri, baseUrl)
         addCatalog(model, catalogUri, catalogId, itemUri, resource, isService, language, record, idf, config)
-        if (!resource.hasProperty(model.createProperty(GeoDcatVocabulary.DCAT + "theme"))) {
-            resource.addProperty(RDFS.comment, TODO_THEME)
-        }
+        /*
+                if (!resource.hasProperty(model.createProperty(GeoDcatVocabulary.DCAT + "theme"))) {
+                    resource.addProperty(RDFS.comment, TODO_THEME)
+                }
+         */
         return model
     }
 
@@ -683,7 +685,7 @@ internal object GeoDcatMapper {
             DCTerms.accessRights,
             model.createResource("http://publications.europa.eu/resource/authority/access-right/$access"),
         )
-        resource.addProperty(RDFS.comment, "TODO: confirm access-rights mapping")
+        // resource.addProperty(RDFS.comment, "TODO: confirm access-rights mapping")
     }
 
     private fun addMaintenanceFrequency(

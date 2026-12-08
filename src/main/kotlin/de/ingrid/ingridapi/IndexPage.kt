@@ -58,7 +58,6 @@ fun HTML.renderIndexPage(root: String) {
                 p {
                     +"Welcome to the InGrid API services. Below you can find the available APIs and their documentation."
                 }
-                p { +"Version: ${AppVersion.value}" }
             }
 
             article(classes = "api-card") {

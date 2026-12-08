@@ -8,6 +8,7 @@ ktor:
       - de.ingrid.ingridapi.ApplicationKt.ogcRecords
       - de.ingrid.ingridapi.ApplicationKt.openSearch
       - de.ingrid.ingridapi.ApplicationKt.atom
+      - de.ingrid.ingridapi.ApplicationKt.dcatAp
       - de.ingrid.ingridapi.ApplicationKt.admin
   deployment:
     port: $SERVER_PORT:8080
@@ -45,6 +46,9 @@ ktor:
     uvp:
       language: "$OS_UVP_LANGUAGE:"
       copyright: "$OS_UVP_COPYRIGHT:"
+    # --- LEGACY: metadata access URL used only by LegacySupport; remove with the helper ---
+    legacy:
+      metadataAccessUrl: "$OS_METADATA_ACCESS_URL:"
   atom:
     metadataAccessUrl: "$ATOM_METADATA_ACCESS_URL:"
     metadataDetailsUrl: "$ATOM_METADATA_DETAILS_URL:"

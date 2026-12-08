@@ -348,6 +348,11 @@ internal object GeoDcatMapper {
                 idf,
                 "idf:html/idf:body/idf:idfMdMetadata/gmd:identificationInfo/*/gmd:descriptiveKeywords/gmd:MD_Keywords/gmd:keyword",
             )
+        val topicCategories =
+            nodes(
+                idf,
+                "idf:html/idf:body/idf:idfMdMetadata/gmd:identificationInfo/*/gmd:topicCategory/gmd:MD_TopicCategoryCode",
+            ).map { it.textContent }
         val keywords = linkedSetOf<String>()
         val themes = linkedSetOf<String>()
         keywordNodes.forEach { node ->
@@ -381,6 +386,7 @@ internal object GeoDcatMapper {
             val theme = themeCode(value)
             if (theme != null && isOpenDataKeyword(idf, value)) themes.add(theme) else keywords.add(value)
         }
+        themes.addAll(ThemeMapper.mapThemes(topicCategories, keywords.toList()))
         keywords.filter(String::isNotBlank).forEach {
             resource.addProperty(
                 model.createProperty(GeoDcatVocabulary.DCAT + "keyword"),

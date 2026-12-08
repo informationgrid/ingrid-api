@@ -287,6 +287,37 @@ class GeoDcatMapperTest {
     }
 
     @Test
+    fun `maps ISO topic categories to DCAT themes`() {
+        val idf =
+            datasetIdf()
+                .replace(
+                    "<gmd:MD_DataIdentification>",
+                    """<gmd:MD_DataIdentification>
+          <gmd:topicCategory><gmd:MD_TopicCategoryCode>farming</gmd:MD_TopicCategoryCode></gmd:topicCategory>
+          <gmd:topicCategory><gmd:MD_TopicCategoryCode>economy</gmd:MD_TopicCategoryCode></gmd:topicCategory>
+          <gmd:topicCategory><gmd:MD_TopicCategoryCode>planningCadastre</gmd:MD_TopicCategoryCode></gmd:topicCategory>""",
+                ).replace(
+                    "<gmd:MD_Keywords>",
+                    "<gmd:MD_Keywords><gmd:keyword><gco:CharacterString>Energiequellen</gco:CharacterString></gmd:keyword>",
+                )
+        val record = Json.parseToJsonElement("""{"idf":${idf.quoteForJson()}}""").jsonObject
+        val model = GeoDcatMapper.map(record, "test-collection", "theme-1", baseUrl)
+        val dataset = model.getResource("$baseUrl/ogc/records/collections/test-collection/items/theme-1")
+        val themeProperty = model.createProperty(GeoDcatVocabulary.DCAT + "theme")
+        val themes =
+            dataset
+                .listProperties(themeProperty)
+                .toList()
+                .map { it.resource.uri.substringAfterLast('/') }
+                .toSet()
+
+        assertEquals(setOf("AGRI", "ENVI", "ECON", "ENER", "TECH", "REGI", "GOVE"), themes)
+        assertTrue(
+            model.contains(dataset, model.createProperty(GeoDcatVocabulary.DCAT + "keyword"), "Energiequellen"),
+        )
+    }
+
+    @Test
     fun `maps service endpoints and operated dataset`() {
         val record = Json.parseToJsonElement("""{"idf":${serviceIdf().quoteForJson()}}""").jsonObject
         val model = GeoDcatMapper.map(record, "test-collection", "service-1", baseUrl)

@@ -97,7 +97,7 @@ fun Application.configureDcatApRouting() {
                 }
                 val pagingUrl =
                     URLBuilder()
-                        .takeFrom("$baseUrl/dcat-ap")
+                        .takeFrom("$baseUrl/dcat-ap/search")
                         .apply {
                             query?.takeIf { it.isNotBlank() }?.let { parameters.append("query", it) }
                         }.build()

@@ -56,13 +56,13 @@ class DcatApRoutesTest {
 
             application { configureTestDcatAp(esService) }
 
-            val response = client.get("/dcat-ap?query=title%3AGenerated")
+            val response = client.get("/dcat-ap/search?query=title%3AGenerated")
             val body = response.bodyAsText()
             assertEquals(HttpStatusCode.OK, response.status, body)
             assertTrue(body.contains("<dct:title>Generated title</dct:title>"), body)
             assertFalse(body.contains("Stored title"), body)
             assertTrue(body.contains("hydra:PagedCollection"), body)
-            assertTrue(body.contains("/dcat-ap?query=title%3AGenerated&amp;limit=10&amp;offset=0"), body)
+            assertTrue(body.contains("/dcat-ap/search?query=title%3AGenerated&amp;limit=10&amp;offset=0"), body)
             assertFalse(body.contains("f=geodcat"), body)
             coVerify { esService.getActiveIndexDocuments(10, 0, "(catalog:published) AND (title:Generated)") }
         }
@@ -88,7 +88,7 @@ class DcatApRoutesTest {
 
             application { configureTestDcatAp(esService) }
 
-            val response = client.get("/dcat-ap?query=title%3AFiltered")
+            val response = client.get("/dcat-ap/search?query=title%3AFiltered")
             val body = response.bodyAsText()
             assertEquals(HttpStatusCode.OK, response.status, body)
             assertTrue(body.contains("<dct:title>Filtered title</dct:title>"), body)
@@ -108,7 +108,7 @@ class DcatApRoutesTest {
 
             application { configureTestDcatAp(esService) }
 
-            val response = client.get("/dcat-ap")
+            val response = client.get("/dcat-ap/search")
             assertEquals(HttpStatusCode.OK, response.status)
             coVerify { esService.getActiveIndexDocuments(10, 0, "catalog:published") }
         }
@@ -131,7 +131,7 @@ class DcatApRoutesTest {
 
             application { configureTestDcatAp(esService) }
 
-            val response = client.get("/dcat-ap")
+            val response = client.get("/dcat-ap/search")
             val body = response.bodyAsText()
             assertEquals(HttpStatusCode.OK, response.status, body)
             assertTrue(body.contains("/ogc/records/collections/backing-index/items/dataset-1"), body)
@@ -143,8 +143,8 @@ class DcatApRoutesTest {
             val esService = mockk<ElasticsearchService>(relaxed = true)
             application { configureTestDcatAp(esService) }
 
-            val invalidIntegerResponse = client.get("/dcat-ap?limit=invalid")
-            val unknownParameterResponse = client.get("/dcat-ap?unexpected=value")
+            val invalidIntegerResponse = client.get("/dcat-ap/search?limit=invalid")
+            val unknownParameterResponse = client.get("/dcat-ap/search?unexpected=value")
             assertEquals(HttpStatusCode.BadRequest, invalidIntegerResponse.status)
             assertEquals(HttpStatusCode.BadRequest, unknownParameterResponse.status)
             coVerify(exactly = 0) { esService.getActiveIndexDocuments(any(), any(), any()) }
@@ -159,7 +159,7 @@ class DcatApRoutesTest {
 
             application { configureTestDcatAp(esService) }
 
-            val response = client.get("/dcat-ap")
+            val response = client.get("/dcat-ap/search")
             val body = response.bodyAsText()
             assertEquals(HttpStatusCode.OK, response.status, body)
             assertTrue(body.contains("hydra:PagedCollection"), body)

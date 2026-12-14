@@ -5,7 +5,6 @@ import de.ingrid.ingridapi.atom.requestBaseUrl
 import de.ingrid.ingridapi.dcatap.services.DcatApService
 import de.ingrid.ingridapi.ogc.records.items.GeoDcatConfig
 import de.ingrid.ingridapi.ogc.records.items.GeoDcatMapper
-import de.ingrid.ingridapi.plugins.openApiDoc
 import de.ingrid.ingridapi.plugins.openApiSpecSource
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
@@ -20,7 +19,6 @@ import io.ktor.server.response.respond
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.openapi.describe
-import io.ktor.server.routing.openapi.hide
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import io.ktor.utils.io.ExperimentalKtorApi
@@ -43,19 +41,15 @@ fun Application.configureDcatApRouting() {
             ?.trimEnd('/') ?: ""
 
     routing {
-        route("dcat-ap") {
-            route("api.json") {
-                get {
-                    val doc = call.application.openApiDoc("/dcat-ap", DCAT_AP_INFO)
-                    call.respondText(doc.content, doc.contentType)
-                }.hide()
-            }
-            swaggerUI("swagger") {
-                info = DCAT_AP_INFO
-                source = openApiSpecSource("/dcat-ap")
-                remotePath = "openapi.json"
-            }
+        // Swagger UI for the DCAT-AP.de API at '/dcat-ap' (as linked from the index page); the
+        // generated OpenAPI specification is served at '/dcat-ap/api.json'.
+        swaggerUI("dcat-ap") {
+            info = DCAT_AP_INFO
+            remotePath = "api.json"
+            source = openApiSpecSource("/dcat-ap")
+        }
 
+        route("dcat-ap") {
             get("search") {
                 val queryParameters = call.request.queryParameters
                 if (queryParameters.names().any { it !in setOf("query", "limit", "offset") }) {

@@ -19,6 +19,14 @@ The `/dcat-ap` endpoint returns generated DCAT-AP.de RDF/XML for records in all 
 parameter accepts an Elasticsearch query-string filter, which is combined with the configured `ktor.dcat.basequery`
 (`DCAT_BASEQUERY`). Use `?query=title%3Aexample` to filter results, or `?limit=10&offset=0` to page through them.
 
+## Update dependencies
+
+Use the following command to check for updates:
+
+```shell
+./gradlew dependencyUpdates
+```
+
 ## Release
 
 Create an annotated tag with the release version in the main or support branch, to create a release version.

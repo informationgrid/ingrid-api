@@ -5,16 +5,16 @@ import org.cyclonedx.Version
 import org.cyclonedx.model.Component.Type.APPLICATION
 
 val logbackVersion = project.property("logbackVersion")
-val mockkVersion = "1.14.11"
+val mockkVersion = "1.14.13"
 
 plugins {
-    kotlin("jvm") version "2.4.0"
-    kotlin("plugin.serialization") version "2.4.0"
-    id("io.ktor.plugin") version "3.6.0"
+    kotlin("jvm") version "2.5.0"
+    kotlin("plugin.serialization") version "2.5.0"
+    id("io.ktor.plugin") version "3.6.2"
     id("fr.brouillard.oss.gradle.jgitver") version "0.9.1"
-    id("com.diffplug.spotless") version "8.10.3"
-    id("org.cyclonedx.bom") version "3.4.1"
-    id("io.github.ben-manes.versions") version "0.64.0"
+    id("com.diffplug.spotless") version "8.12.0"
+    id("org.cyclonedx.bom") version "3.6.1"
+    id("io.github.ben-manes.versions") version "0.67.0"
 }
 
 group = "de.ingrid.ingridapi"
@@ -151,7 +151,7 @@ dependencies {
     // swagger
     implementation("io.github.smiley4:ktor-swagger-ui:5.7.0")
     implementation("io.github.smiley4:ktor-openapi:5.7.0")
-    implementation("io.swagger.core.v3:swagger-models:2.2.45")
+    implementation("io.swagger.core.v3:swagger-models:3.0.0")
 
     // Admin GUI: server-side HTML via kotlinx.html DSL (no separate template files)
     implementation("io.ktor:ktor-server-html-builder")
@@ -164,7 +164,7 @@ dependencies {
     implementation("io.ktor:ktor-client-apache5")
 
     // elasticsearch-client
-    implementation("com.jillesvangurp:search-client:2.9.0")
+    implementation("com.jillesvangurp:search-client:2.11.1")
 
     // static website of the ATOM download client, served at '/atom' (see atom module)
     implementation("de.ingrid:atom-feed-client:8.0.0")
@@ -175,11 +175,11 @@ dependencies {
     testImplementation("io.mockk:mockk:$mockkVersion")
 
     implementation("ch.qos.logback:logback-classic:$logbackVersion")
-    implementation("io.github.oshai:kotlin-logging-jvm:8.0.4")
+    implementation("io.github.oshai:kotlin-logging-jvm:8.0.7")
 
     // RDF library
-    implementation("org.apache.jena:jena-core:6.2.0")
-    implementation("org.apache.jena:jena-arq:6.2.0")
+    implementation("org.apache.jena:jena-core:6.3.0")
+    implementation("org.apache.jena:jena-arq:6.3.0")
 
     // tests
     testImplementation("io.ktor:ktor-server-tests-jvm:2.3.13")

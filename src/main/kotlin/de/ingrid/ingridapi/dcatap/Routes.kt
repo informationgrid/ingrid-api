@@ -5,21 +5,36 @@ import de.ingrid.ingridapi.atom.requestBaseUrl
 import de.ingrid.ingridapi.dcatap.services.DcatApService
 import de.ingrid.ingridapi.ogc.records.items.GeoDcatConfig
 import de.ingrid.ingridapi.ogc.records.items.GeoDcatMapper
-import io.github.smiley4.ktoropenapi.get
-import io.github.smiley4.ktoropenapi.openApi
-import io.github.smiley4.ktoropenapi.route
-import io.github.smiley4.ktorswaggerui.swaggerUI
+import de.ingrid.ingridapi.plugins.openApiDoc
+import de.ingrid.ingridapi.plugins.openApiSpecSource
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.URLBuilder
 import io.ktor.http.takeFrom
+import io.ktor.openapi.OpenApiInfo
+import io.ktor.openapi.jsonSchema
 import io.ktor.server.application.Application
 import io.ktor.server.plugins.di.dependencies
+import io.ktor.server.plugins.swagger.swaggerUI
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondText
+import io.ktor.server.routing.get
+import io.ktor.server.routing.openapi.describe
+import io.ktor.server.routing.openapi.hide
+import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
+import io.ktor.utils.io.ExperimentalKtorApi
 import java.io.StringWriter
 
+/** Metadata of the OpenAPI specification of the DCAT-AP.de API. */
+private val DCAT_AP_INFO =
+    OpenApiInfo(
+        title = "DCAT-AP.de API",
+        description = "Generated DCAT-AP.de RDF/XML documents from all active indices.",
+        version = "latest",
+    )
+
+@OptIn(ExperimentalKtorApi::class)
 fun Application.configureDcatApRouting() {
     val root =
         environment.config
@@ -28,31 +43,20 @@ fun Application.configureDcatApRouting() {
             ?.trimEnd('/') ?: ""
 
     routing {
-        route("dcat-ap", { specName = "dcat-ap" }) {
+        route("dcat-ap") {
             route("api.json") {
-                openApi("dcat-ap")
+                get {
+                    val doc = call.application.openApiDoc("/dcat-ap", DCAT_AP_INFO)
+                    call.respondText(doc.content, doc.contentType)
+                }.hide()
             }
-            swaggerUI("$root/dcat-ap/api.json")
+            swaggerUI("swagger") {
+                info = DCAT_AP_INFO
+                source = openApiSpecSource("/dcat-ap")
+                remotePath = "openapi.json"
+            }
 
-            get("search", {
-                description = "Returns generated DCAT-AP.de RDF/XML documents from active indices."
-                request {
-                    queryParameter<String>("query") {
-                        description =
-                            "Optional Elasticsearch query-string filter, combined with the configured base query."
-                    }
-                    queryParameter<Int>("limit") {
-                        description = "Maximum number of documents to return; defaults to 10."
-                    }
-                    queryParameter<Int>("offset") {
-                        description = "Number of documents to skip; defaults to 0."
-                    }
-                }
-                response {
-                    HttpStatusCode.OK to { description = "Generated DCAT-AP.de RDF/XML" }
-                    HttpStatusCode.BadRequest to { description = "Unknown or invalid query parameter" }
-                }
-            }) {
+            get("search") {
                 val queryParameters = call.request.queryParameters
                 if (queryParameters.names().any { it !in setOf("query", "limit", "offset") }) {
                     return@get call.respond(HttpStatusCode.BadRequest)
@@ -115,6 +119,27 @@ fun Application.configureDcatApRouting() {
                 val writer = StringWriter()
                 model.write(writer, "RDF/XML-ABBREV")
                 call.respondText(writer.toString(), ContentType.parse("application/rdf+xml"))
+            }.describe {
+                description = "Returns generated DCAT-AP.de RDF/XML documents from active indices."
+                parameters {
+                    query("query") {
+                        description =
+                            "Optional Elasticsearch query-string filter, combined with the configured base query."
+                        schema = jsonSchema<String>()
+                    }
+                    query("limit") {
+                        description = "Maximum number of documents to return; defaults to 10."
+                        schema = jsonSchema<Int>()
+                    }
+                    query("offset") {
+                        description = "Number of documents to skip; defaults to 0."
+                        schema = jsonSchema<Int>()
+                    }
+                }
+                responses {
+                    HttpStatusCode.OK { description = "Generated DCAT-AP.de RDF/XML" }
+                    HttpStatusCode.BadRequest { description = "Unknown or invalid query parameter" }
+                }
             }
         }
     }

@@ -6,22 +6,28 @@ import de.ingrid.ingridapi.opensearch.service.OpenSearchParams
 import de.ingrid.ingridapi.opensearch.service.OpenSearchService
 import de.ingrid.ingridapi.opensearch.service.RssRenderer
 import de.ingrid.ingridapi.opensearch.service.UvpSupport
-import io.github.smiley4.ktoropenapi.config.RouteConfig
-import io.github.smiley4.ktoropenapi.get
-import io.github.smiley4.ktoropenapi.openApi
-import io.github.smiley4.ktoropenapi.route
-import io.github.smiley4.ktorswaggerui.swaggerUI
+import de.ingrid.ingridapi.plugins.openApiDoc
+import de.ingrid.ingridapi.plugins.openApiSpecSource
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
+import io.ktor.openapi.OpenApiInfo
+import io.ktor.openapi.jsonSchema
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.html.respondHtml
 import io.ktor.server.plugins.di.dependencies
 import io.ktor.server.plugins.origin
+import io.ktor.server.plugins.swagger.swaggerUI
 import io.ktor.server.request.path
 import io.ktor.server.request.queryString
 import io.ktor.server.response.respondText
+import io.ktor.server.routing.Route
+import io.ktor.server.routing.get
+import io.ktor.server.routing.openapi.describe
+import io.ktor.server.routing.openapi.hide
+import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
+import io.ktor.utils.io.ExperimentalKtorApi
 import kotlinx.html.a
 import kotlinx.html.article
 import kotlinx.html.body
@@ -54,6 +60,17 @@ internal class OpenSearchConfig(
         config.propertyOrNull("ktor.opensearch.maxHitsPerPage")?.getString()?.toIntOrNull() ?: 100
 }
 
+/** Metadata of the OpenAPI specification of the OpenSearch API. */
+private val OPENSEARCH_INFO =
+    OpenApiInfo(
+        title = "OpenSearch API",
+        description =
+            "OpenSearch 1.1 interface to search the InGrid data space. " +
+                "Results are returned as RSS 2.0 with OpenSearch response elements.",
+        version = "latest",
+    )
+
+@OptIn(ExperimentalKtorApi::class)
 fun Application.configureOpenSearchRouting() {
     val root =
         environment.config
@@ -67,76 +84,36 @@ fun Application.configureOpenSearchRouting() {
     val legacyConfig = LegacySupport.parseConfig(environment.config)
 
     routing {
-        route("opensearch", { specName = "opensearch" }) {
+        route("opensearch") {
             // Landing page at '/opensearch' and '/opensearch/'
             get {
                 handleLandingPage(call, root)
-            }
-            get("/", {
-                defaultParamSpec()
-            }) {
-                handleLandingPage(call, root)
-            }
-            get("", {
+            }.describe {
                 description = "The landing page of this OpenSearch API."
-                hidden = true
-                defaultParamSpec()
-            }) {}
+            }.describeDefaultParams()
+
+            // Trailing-slash variant of the landing page, excluded from the specification
+            get("/") {
+                handleLandingPage(call, root)
+            }.hide()
 
             // Serve the OpenAPI JSON for OpenSearch at '/opensearch/api'
-            route("api") { openApi("opensearch") }
+            route("api") {
+                get {
+                    val doc = call.application.openApiDoc("/opensearch", OPENSEARCH_INFO)
+                    call.respondText(doc.content, doc.contentType)
+                }.hide()
+            }
 
             // Swagger UI for OpenSearch at '/opensearch/swagger'
-            route("swagger") {
-                swaggerUI("$root/opensearch/api")
+            swaggerUI("swagger") {
+                info = OPENSEARCH_INFO
+                source = openApiSpecSource("/opensearch")
+                remotePath = "openapi.json"
             }
 
             // The OpenSearch query endpoint at '/opensearch/query'
-            get("query", {
-                description =
-                    "OpenSearch 1.1 query endpoint. Executes an InGrid query string against the Elasticsearch " +
-                    "indices of all active catalogs and returns the results as RSS 2.0 with OpenSearch " +
-                    "response elements and InGrid extensions. Legacy query parameters provide optional " +
-                    "GeoRSS fields, InGrid metadata, metadata details, item links, and search timeouts."
-                request {
-                    queryParameter<String>("q") {
-                        description =
-                            "The InGrid query string, e.g. 'wasser', '\"wind energy\" -solar' or " +
-                            "'title:boden datatype:default ranking:score'. Empty query matches all documents."
-                    }
-                    queryParameter<Int>("p") {
-                        description = "The result page, starting at 1. Defaults to 1."
-                    }
-                    queryParameter<Int>("h") {
-                        description = "The number of hits per result page. Defaults to 10, maximum " +
-                            "${config.maxHitsPerPage}."
-                    }
-                    queryParameter<String>("title") {
-                        description = "Optional channel title of the RSS response."
-                    }
-                    queryParameter<String>("format") {
-                        description = "Output format: 'rss' (default). 'rdf' (DCAT-AP.DE) is not supported yet."
-                    }
-                    // --- UVP: legacy parameter of the UVP-Verbund, isolated in UvpSupport and
-                    // removed together with it when it is not needed anymore ---
-                    queryParameter<Int>("uvp") {
-                        description =
-                            "Set to 1 to deliver the UVP-specific response format of the UVP-Verbund: " +
-                            "no OpenSearch response elements, channel pubDate of the most recent hit and " +
-                            "UVP item elements (guid, author, pubDate, uvp:latest-phase)."
-                    }
-                }
-                // --- LEGACY: document parameters isolated in legacyParamSpec() ---
-                legacyParamSpec()
-                response {
-                    HttpStatusCode.OK to {
-                        description = "The search result as RSS 2.0 document with OpenSearch elements"
-                    }
-                    HttpStatusCode.BadRequest to {
-                        description = "Invalid parameter"
-                    }
-                }
-            }) {
+            get("query") {
                 val format = call.request.queryParameters["format"] ?: "rss"
                 if (format != "rss") {
                     call.respondText(
@@ -182,17 +159,58 @@ fun Application.configureOpenSearchRouting() {
                         legacyConfig = legacyConfig,
                     )
                 call.respondText(rss, ContentType.parse("application/rss+xml"))
-            }
-
-            // The OpenSearch Description Document at '/opensearch/descriptor'
-            get("descriptor", {
-                description = "The OpenSearch Description Document (OSDD) of this search interface."
-                response {
-                    HttpStatusCode.OK to {
-                        description = "The OpenSearch Description Document"
+            }.describe {
+                description =
+                    "OpenSearch 1.1 query endpoint. Executes an InGrid query string against the Elasticsearch " +
+                    "indices of all active catalogs and returns the results as RSS 2.0 with OpenSearch " +
+                    "response elements and InGrid extensions. Legacy query parameters provide optional " +
+                    "GeoRSS fields, InGrid metadata, metadata details, item links, and search timeouts."
+                parameters {
+                    query("q") {
+                        description =
+                            "The InGrid query string, e.g. 'wasser', '\"wind energy\" -solar' or " +
+                            "'title:boden datatype:default ranking:score'. Empty query matches all documents."
+                        schema = jsonSchema<String>()
+                    }
+                    query("p") {
+                        description = "The result page, starting at 1. Defaults to 1."
+                        schema = jsonSchema<Int>()
+                    }
+                    query("h") {
+                        description = "The number of hits per result page. Defaults to 10, maximum " +
+                            "${config.maxHitsPerPage}."
+                        schema = jsonSchema<Int>()
+                    }
+                    query("title") {
+                        description = "Optional channel title of the RSS response."
+                        schema = jsonSchema<String>()
+                    }
+                    query("format") {
+                        description = "Output format: 'rss' (default). 'rdf' (DCAT-AP.DE) is not supported yet."
+                        schema = jsonSchema<String>()
+                    }
+                    // --- UVP: legacy parameter of the UVP-Verbund, isolated in UvpSupport and
+                    // removed together with it when it is not needed anymore ---
+                    query("uvp") {
+                        description =
+                            "Set to 1 to deliver the UVP-specific response format of the UVP-Verbund: " +
+                            "no OpenSearch response elements, channel pubDate of the most recent hit and " +
+                            "UVP item elements (guid, author, pubDate, uvp:latest-phase)."
+                        schema = jsonSchema<Int>()
                     }
                 }
-            }) {
+                responses {
+                    HttpStatusCode.OK {
+                        description = "The search result as RSS 2.0 document with OpenSearch elements"
+                    }
+                    HttpStatusCode.BadRequest {
+                        description = "Invalid parameter"
+                    }
+                }
+            }.describeLegacyParams()
+
+            // The OpenSearch Description Document at '/opensearch/descriptor'
+            get("descriptor") {
                 val renderer =
                     DescriptorRenderer(
                         shortName = config.shortName,
@@ -204,27 +222,61 @@ fun Application.configureOpenSearchRouting() {
                     renderer.render(requestBaseUrl(call, root)),
                     ContentType.parse("application/opensearchdescription+xml"),
                 )
+            }.describe {
+                description = "The OpenSearch Description Document (OSDD) of this search interface."
+                responses {
+                    HttpStatusCode.OK {
+                        description = "The OpenSearch Description Document"
+                    }
+                }
             }
         }
     }
 }
 
 /** Adds the request documentation for parameters retained from ingrid-interface-search. */
-private fun RouteConfig.legacyParamSpec() {
-    request {
-        queryParameter<Int>("georss") { description = "Set to 1 to include GeoRSS bounding boxes and feature names." }
-        queryParameter<Int>("ingrid") { description = "Set to 1 to include legacy InGrid metadata fields." }
-        queryParameter<Int>("detail") { description = "Set to 1 with ingrid=1 to embed the IDF metadata XML." }
-        queryParameter<Int>("xml") { description = "Set to 1 to link result items back to this OpenSearch endpoint." }
-        queryParameter<Int>("t") {
-            description = "Legacy search timeout in milliseconds; values above 60000 are capped."
+@OptIn(ExperimentalKtorApi::class)
+private fun Route.describeLegacyParams(): Route =
+    describe {
+        parameters {
+            query("georss") {
+                description = "Set to 1 to include GeoRSS bounding boxes and feature names."
+                schema = jsonSchema<Int>()
+            }
+            query("ingrid") {
+                description = "Set to 1 to include legacy InGrid metadata fields."
+                schema = jsonSchema<Int>()
+            }
+            query("detail") {
+                description = "Set to 1 with ingrid=1 to embed the IDF metadata XML."
+                schema = jsonSchema<Int>()
+            }
+            query("xml") {
+                description = "Set to 1 to link result items back to this OpenSearch endpoint."
+                schema = jsonSchema<Int>()
+            }
+            query("t") {
+                description = "Legacy search timeout in milliseconds; values above 60000 are capped."
+                schema = jsonSchema<Int>()
+            }
+            query("docid") {
+                description = "Legacy document identifier parameter."
+                schema = jsonSchema<String>()
+            }
+            query("docuuid") {
+                description = "Legacy document UUID parameter."
+                schema = jsonSchema<String>()
+            }
+            query("altdocid") {
+                description = "Legacy alternate document identifier parameter."
+                schema = jsonSchema<String>()
+            }
+            query("plugid") {
+                description = "Legacy InGrid plug identifier parameter."
+                schema = jsonSchema<String>()
+            }
         }
-        queryParameter<String>("docid") { description = "Legacy document identifier parameter." }
-        queryParameter<String>("docuuid") { description = "Legacy document UUID parameter." }
-        queryParameter<String>("altdocid") { description = "Legacy alternate document identifier parameter." }
-        queryParameter<String>("plugid") { description = "Legacy InGrid plug identifier parameter." }
     }
-}
 
 private suspend fun handleLandingPage(
     call: ApplicationCall,
@@ -291,13 +343,16 @@ internal fun requestBaseUrl(
     return "${origin.scheme}://${origin.serverHost}$port$root"
 }
 
-private fun RouteConfig.defaultParamSpec() {
-    response {
-        HttpStatusCode.OK to {
-            description = "Successful response"
-        }
-        HttpStatusCode.BadRequest to {
-            description = "Invalid parameter"
+/** Documents the success/error responses. */
+@OptIn(ExperimentalKtorApi::class)
+private fun Route.describeDefaultParams(): Route =
+    describe {
+        responses {
+            HttpStatusCode.OK {
+                description = "Successful response"
+            }
+            HttpStatusCode.BadRequest {
+                description = "Invalid parameter"
+            }
         }
     }
-}

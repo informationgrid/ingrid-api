@@ -3,7 +3,6 @@ package de.ingrid.ingridapi.opensearch
 import de.ingrid.ingridapi.core.services.ElasticsearchService
 import de.ingrid.ingridapi.core.services.SearchResult
 import de.ingrid.ingridapi.opensearch.service.OpenSearchService
-import de.ingrid.ingridapi.plugins.configureSwagger
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
@@ -208,7 +207,6 @@ class OpenSearchRoutesTest {
                 dependencies {
                     provide<OpenSearchService> { OpenSearchService(esMock) }
                 }
-                configureSwagger()
                 configureOpenSearchRouting()
             }
 

@@ -2,7 +2,6 @@ package de.ingrid.ingridapi.ogc.records
 
 import de.ingrid.ingridapi.core.services.ElasticsearchService
 import de.ingrid.ingridapi.ogc.records.services.RecordsService
-import de.ingrid.ingridapi.plugins.configureSwagger
 import de.ingrid.ingridapi.plugins.configureSerialization
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -66,7 +65,6 @@ class OgcRecordsFormatErrorsTest {
     fun testOpenApiItemFormatParametersUseParamValues() =
         testApplication {
             application {
-                configureSwagger()
                 configureSerialization()
                 dependencies {
                     provide<ElasticsearchService> { mockk(relaxed = true) }

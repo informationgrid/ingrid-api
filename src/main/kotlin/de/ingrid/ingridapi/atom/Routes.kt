@@ -8,24 +8,40 @@ import de.ingrid.ingridapi.atom.service.OpensearchDescriptionProducer
 import de.ingrid.ingridapi.atom.service.ServiceFeedProducer
 import de.ingrid.ingridapi.atom.service.ServiceFeedListRequest
 import de.ingrid.ingridapi.atom.service.ServiceFeedRequest
-import io.github.smiley4.ktoropenapi.get
-import io.github.smiley4.ktoropenapi.openApi
-import io.github.smiley4.ktoropenapi.route
-import io.github.smiley4.ktorswaggerui.swaggerUI
+import de.ingrid.ingridapi.plugins.openApiDoc
+import de.ingrid.ingridapi.plugins.openApiSpecSource
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
+import io.ktor.openapi.OpenApiInfo
+import io.ktor.openapi.jsonSchema
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.http.content.staticResources
 import io.ktor.server.plugins.di.dependencies
 import io.ktor.server.plugins.origin
+import io.ktor.server.plugins.swagger.swaggerUI
 import io.ktor.server.response.respondBytes
 import io.ktor.server.response.respondRedirect
 import io.ktor.server.response.respondText
+import io.ktor.server.routing.get
+import io.ktor.server.routing.openapi.describe
+import io.ktor.server.routing.openapi.hide
+import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
+import io.ktor.utils.io.ExperimentalKtorApi
 
 private const val ATOM_CONTENT_TYPE = "application/atom+xml"
 private const val OPENSEARCH_DESCRIPTION_CONTENT_TYPE = "application/opensearchdescription+xml"
+
+/** Metadata of the OpenAPI specification of the ATOM Download Service. */
+private val ATOM_INFO =
+    OpenApiInfo(
+        title = "ATOM Download Service",
+        description =
+            "INSPIRE ATOM Download Service interface to the InGrid data space. " +
+                "Lists download services as Atom feeds and provides the download links of their datasets.",
+        version = "latest",
+    )
 
 /**
  * The Atom Download Service: the Atom feed endpoints and the static website of the
@@ -37,6 +53,7 @@ private const val OPENSEARCH_DESCRIPTION_CONTENT_TYPE = "application/opensearchd
  * resource fall through to the Atom feed endpoints, like the Jetty `ResourceHandler` of the
  * legacy implementation let requests pass for resources that do not exist.
  */
+@OptIn(ExperimentalKtorApi::class)
 fun Application.configureAtomRouting() {
     val root =
         environment.config
@@ -45,7 +62,7 @@ fun Application.configureAtomRouting() {
             ?.trimEnd('/') ?: ""
 
     routing {
-        route("atom", { specName = "atom" }) {
+        route("atom") {
             // The static website of the ATOM-Feed-Client at '/atom/...' (welcome file
             // 'index.html'), like the Jetty ResourceHandler of the legacy implementation.
             // The tailcard route has the lowest priority, so all Atom feed endpoints below
@@ -57,48 +74,34 @@ fun Application.configureAtomRouting() {
             // The website of the ATOM-Feed-Client at '/atom/' (welcome file 'index.html').
             // Note: in Ktor, a route with a trailing slash ('/') matches requests WITH the
             // trailing slash only, so this handler only serves '/atom/'.
-            get("/", {
-                description = "The website of the ATOM-Feed-Client."
-                hidden = true
-            }) {
+            get("/") {
                 serveWelcomeFile(call)
-            }
+            }.hide()
 
             // Redirect '/atom' to '/atom/' so that the relative URLs of the client
             // ('./service-list', ...) resolve correctly, like the welcome file handling
             // of the Jetty ResourceHandler of the legacy implementation
-            get({
-                description = "Redirects to the ATOM-Feed-Client website at '/atom/'."
-                hidden = true
-            }) {
+            get {
                 call.respondRedirect("$root/atom/")
-            }
+            }.hide()
 
             // Serve the OpenAPI JSON for the ATOM Download Service at '/atom/api'
-            route("api") { openApi("atom") }
+            route("api") {
+                get {
+                    val doc = call.application.openApiDoc("/atom", ATOM_INFO)
+                    call.respondText(doc.content, doc.contentType)
+                }.hide()
+            }
 
             // Swagger UI for the ATOM Download Service at '/atom/swagger'
-            route("swagger") {
-                swaggerUI("$root/atom/api")
+            swaggerUI("swagger") {
+                info = ATOM_INFO
+                source = openApiSpecSource("/atom")
+                remotePath = "openapi.json"
             }
 
             // The service feed list at '/atom/service-list'
-            get("service-list", {
-                description =
-                    "The Atom feed listing all download services of the InGrid data space, optionally " +
-                        "filtered by an InGrid query string. This corresponds to the " +
-                        "'Get Service Feed List Operation' of the INSPIRE ATOM Download Service."
-                request {
-                    queryParameter<String>("q") {
-                        description = "An optional InGrid query string to restrict the listed download services."
-                    }
-                }
-                response {
-                    HttpStatusCode.OK to {
-                        description = "The service feed list as Atom feed"
-                    }
-                }
-            }) {
+            get("service-list") {
                 val urlBuilder = AtomUrlBuilder(requestBaseUrl(call, root))
                 val request = ServiceFeedListRequest.fromCall(call)
                 val serviceFeedList = dependencies.resolve<ServiceFeedProducer>().produceList(request, urlBuilder)
@@ -107,31 +110,26 @@ fun Application.configureAtomRouting() {
                     return@get
                 }
                 call.respondText(AtomBuilders.buildServiceFeedList(serviceFeedList), ContentType.parse(ATOM_CONTENT_TYPE))
+            }.describe {
+                description =
+                    "The Atom feed listing all download services of the InGrid data space, optionally " +
+                        "filtered by an InGrid query string. This corresponds to the " +
+                        "'Get Service Feed List Operation' of the INSPIRE ATOM Download Service."
+                parameters {
+                    query("q") {
+                        description = "An optional InGrid query string to restrict the listed download services."
+                        schema = jsonSchema<String>()
+                    }
+                }
+                responses {
+                    HttpStatusCode.OK {
+                        description = "The service feed list as Atom feed"
+                    }
+                }
             }
 
             // The service feed at '/atom/service/{uuid}'
-            get("service/{uuid}", {
-                description =
-                    "The Atom feed of the download service with the given uuid, listing its coupled datasets " +
-                        "with links to their dataset feeds. This corresponds to the " +
-                        "'Get Service Feed Operation' of the INSPIRE ATOM Download Service."
-                request {
-                    pathParameter<String>("uuid") {
-                        description = "The uuid of the download service."
-                    }
-                    queryParameter<String>("q") {
-                        description = "An optional InGrid query string to restrict the listed datasets."
-                    }
-                }
-                response {
-                    HttpStatusCode.OK to {
-                        description = "The service feed as Atom feed"
-                    }
-                    HttpStatusCode.NotFound to {
-                        description = "Service Feed not found"
-                    }
-                }
-            }) {
+            get("service/{uuid}") {
                 val urlBuilder = AtomUrlBuilder(requestBaseUrl(call, root))
                 val request = ServiceFeedRequest.fromCall(call)
                 val serviceFeed = dependencies.resolve<ServiceFeedProducer>().produce(request, urlBuilder)
@@ -144,113 +142,132 @@ fun Application.configureAtomRouting() {
                     return@get
                 }
                 call.respondText(AtomBuilders.buildServiceFeed(serviceFeed), ContentType.parse(ATOM_CONTENT_TYPE))
+            }.describe {
+                description =
+                    "The Atom feed of the download service with the given uuid, listing its coupled datasets " +
+                        "with links to their dataset feeds. This corresponds to the " +
+                        "'Get Service Feed Operation' of the INSPIRE ATOM Download Service."
+                parameters {
+                    path("uuid") {
+                        description = "The uuid of the download service."
+                        schema = jsonSchema<String>()
+                    }
+                    query("q") {
+                        description = "An optional InGrid query string to restrict the listed datasets."
+                        schema = jsonSchema<String>()
+                    }
+                }
+                responses {
+                    HttpStatusCode.OK {
+                        description = "The service feed as Atom feed"
+                    }
+                    HttpStatusCode.NotFound {
+                        description = "Service Feed not found"
+                    }
+                }
             }
 
             // The dataset feed at '/atom/dataset/{uuid}'
-            get("dataset/{uuid}", {
+            get("dataset/{uuid}") {
+                val producer = dependencies.resolve<DatasetFeedProducer>()
+                handleDatasetFeed(call, redirectIfSingleLink = false, producer = producer)
+            }.describe {
                 description =
                     "The 'Dataset Feed' of a dataset of the download service with the given uuid, describing " +
                         "the downloadable files of the dataset. This corresponds to the " +
                         "'Describe Spatial Data Set Operation' of the INSPIRE ATOM Download Service."
-                request {
-                    pathParameter<String>("uuid") {
+                parameters {
+                    path("uuid") {
                         description = "The uuid of the download service."
+                        schema = jsonSchema<String>()
                     }
-                    queryParameter<String>("datasetUuid") {
+                    query("datasetUuid") {
                         description = "The uuid of the dataset."
+                        schema = jsonSchema<String>()
                     }
-                    queryParameter<String>("spatial_dataset_identifier_code") {
+                    query("spatial_dataset_identifier_code") {
                         description =
                             "The code part of the INSPIRE spatial dataset identifier, used when no 'datasetUuid' " +
                                 "is given."
+                        schema = jsonSchema<String>()
                     }
-                    queryParameter<String>("spatial_dataset_identifier_namespace") {
+                    query("spatial_dataset_identifier_namespace") {
                         description = "The namespace part of the INSPIRE spatial dataset identifier."
+                        schema = jsonSchema<String>()
                     }
-                    queryParameter<String>("crs") {
+                    query("crs") {
                         description = "The requested coordinate reference system."
+                        schema = jsonSchema<String>()
                     }
-                    queryParameter<String>("language") {
+                    query("language") {
                         description = "The requested language of the dataset."
+                        schema = jsonSchema<String>()
                     }
-                    queryParameter<Boolean>("detail") {
+                    query("detail") {
                         description = "Whether a link to the portal detail page shall be added ('true')."
+                        schema = jsonSchema<Boolean>()
                     }
                 }
-                response {
-                    HttpStatusCode.OK to {
+                responses {
+                    HttpStatusCode.OK {
                         description = "The dataset feed as Atom feed"
                     }
-                    HttpStatusCode.NotFound to {
+                    HttpStatusCode.NotFound {
                         description = "Dataset Feed not found"
                     }
                 }
-            }) {
-                val producer = dependencies.resolve<DatasetFeedProducer>()
-                handleDatasetFeed(call, redirectIfSingleLink = false, producer = producer)
             }
 
             // The get-dataset endpoint at '/atom/get-dataset/{uuid}'
-            get("get-dataset/{uuid}", {
+            get("get-dataset/{uuid}") {
+                val producer = dependencies.resolve<DatasetFeedProducer>()
+                handleDatasetFeed(call, redirectIfSingleLink = true, producer = producer)
+            }.describe {
                 description =
                     "The 'Get Spatial Data Set Operation' of the INSPIRE ATOM Download Service: redirects to " +
                         "the download link if the dataset has exactly one, otherwise returns an Atom feed " +
                         "with all download links."
-                request {
-                    pathParameter<String>("uuid") {
+                parameters {
+                    path("uuid") {
                         description = "The uuid of the download service."
+                        schema = jsonSchema<String>()
                     }
-                    queryParameter<String>("datasetUuid") {
+                    query("datasetUuid") {
                         description = "The uuid of the dataset."
+                        schema = jsonSchema<String>()
                     }
-                    queryParameter<String>("spatial_dataset_identifier_code") {
+                    query("spatial_dataset_identifier_code") {
                         description = "The code part of the INSPIRE spatial dataset identifier."
+                        schema = jsonSchema<String>()
                     }
-                    queryParameter<String>("spatial_dataset_identifier_namespace") {
+                    query("spatial_dataset_identifier_namespace") {
                         description = "The namespace part of the INSPIRE spatial dataset identifier."
+                        schema = jsonSchema<String>()
                     }
-                    queryParameter<String>("crs") {
+                    query("crs") {
                         description = "The requested coordinate reference system."
+                        schema = jsonSchema<String>()
                     }
-                    queryParameter<String>("language") {
+                    query("language") {
                         description = "The requested language of the dataset."
+                        schema = jsonSchema<String>()
                     }
                 }
-                response {
-                    HttpStatusCode.Found to {
+                responses {
+                    HttpStatusCode.Found {
                         description = "Redirect to the single download link of the dataset"
                     }
-                    HttpStatusCode.OK to {
+                    HttpStatusCode.OK {
                         description = "The download links of the dataset as Atom feed"
                     }
-                    HttpStatusCode.NotFound to {
+                    HttpStatusCode.NotFound {
                         description = "Dataset not found"
                     }
                 }
-            }) {
-                val producer = dependencies.resolve<DatasetFeedProducer>()
-                handleDatasetFeed(call, redirectIfSingleLink = true, producer = producer)
             }
 
             // The OpenSearch Description Document at '/atom/opensearch-description/{uuid}'
-            get("opensearch-description/{uuid}", {
-                description =
-                    "The OpenSearch Description Document of the download service with the given uuid, " +
-                        "describing the ATOM download operations of this service."
-                request {
-                    pathParameter<String>("uuid") {
-                        description = "The uuid of the download service."
-                    }
-                }
-                response {
-                    HttpStatusCode.OK to {
-                        description = "The OpenSearch Description Document"
-                    }
-                    HttpStatusCode.NotFound to {
-                        description = "Download service not found"
-                    }
-                }
-            }) {
+            get("opensearch-description/{uuid}") {
                 val urlBuilder = AtomUrlBuilder(requestBaseUrl(call, root))
                 val request = de.ingrid.ingridapi.atom.service.OpensearchDescriptionRequest.fromCall(call)
                 val description = dependencies.resolve<OpensearchDescriptionProducer>().produce(request, urlBuilder)
@@ -266,6 +283,24 @@ fun Application.configureAtomRouting() {
                     AtomBuilders.buildOpensearchDescription(description),
                     ContentType.parse(OPENSEARCH_DESCRIPTION_CONTENT_TYPE),
                 )
+            }.describe {
+                description =
+                    "The OpenSearch Description Document of the download service with the given uuid, " +
+                        "describing the ATOM download operations of this service."
+                parameters {
+                    path("uuid") {
+                        description = "The uuid of the download service."
+                        schema = jsonSchema<String>()
+                    }
+                }
+                responses {
+                    HttpStatusCode.OK {
+                        description = "The OpenSearch Description Document"
+                    }
+                    HttpStatusCode.NotFound {
+                        description = "Download service not found"
+                    }
+                }
             }
         }
     }

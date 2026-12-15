@@ -6,7 +6,7 @@ internal object GeoDcatVocabulary {
     const val HYDRA = "http://www.w3.org/ns/hydra/core#"
     const val DCATDE = "http://dcat-ap.de/def/dcatde/"
     const val DCATAP = "http://data.europa.eu/r5r/"
-    const val GEODCATAP = "http://data.europa.eu/930/def/geodcat-ap#"
+    const val GEODCATAP = "http://data.europa.eu/930/"
     const val ADMS = "http://www.w3.org/ns/adms#"
     const val FOAF = "http://xmlns.com/foaf/0.1/"
     const val VCARD = "http://www.w3.org/2006/vcard/ns#"
@@ -79,16 +79,16 @@ internal object GeoDcatVocabulary {
             "json" to "JSON", "geojson" to "GEOJSON", "xml" to "XML", "gml" to "GML",
             "pdf" to "PDF", "zip" to "ZIP", "shp" to "SHP", "shape" to "SHP",
             "tiff" to "TIFF", "tif" to "TIFF", "jpeg" to "JPEG", "jpg" to "JPEG",
-            "png" to "PNG", "html" to "HTML", "text/csv" to "CSV", "application/json" to "JSON",
+            "png" to "PNG", "html" to "HTML", "gpkg" to "GPKG", "text/csv" to "CSV", "application/json" to "JSON",
             "application/pdf" to "PDF", "application/zip" to "ZIP", "application/xml" to "XML",
-            "application/gml+xml" to "GML", "application/geopackage+sqlite3" to "GEOPACKAGE",
+            "application/gml+xml" to "GML", "application/geopackage+sqlite3" to "GPKG",
         )
 
     val dataThemes =
         mapOf(
             "agri" to "AGRI", "economy" to "ECON", "educ" to "EDUC", "energy" to "ENER",
             "envi" to "ENVI", "gove" to "GOVE", "health" to "HEAL", "intr" to "INTR",
-            "just" to "JUST", "op_dat_pro" to "TECH", "regi" to "REGI", "society" to "SOCI",
+            "just" to "JUST", "regi" to "REGI", "society" to "SOCI",
             "transport" to "TRAN",
         )
 }

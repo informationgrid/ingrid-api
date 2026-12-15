@@ -15,6 +15,7 @@ import org.apache.jena.rdf.model.Literal
 import org.apache.jena.rdf.model.Model
 import org.apache.jena.rdf.model.ModelFactory
 import org.apache.jena.rdf.model.Resource
+import org.apache.jena.rdf.model.ResourceFactory
 import org.apache.jena.vocabulary.DCTerms
 import org.apache.jena.vocabulary.RDF
 import org.apache.jena.vocabulary.RDFS
@@ -24,10 +25,13 @@ import java.net.URI
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
+import java.time.Year
+import java.time.YearMonth
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 internal object GeoDcatMapper {
-    private const val TODO_PUBLISHER = "TODO: map the catalog publisher"
-    private const val TODO_THEME = "TODO: map dcat:theme for non-open-data records"
     private val log = logger {}
 
     fun emptyModel(): Model = createModel()
@@ -170,6 +174,7 @@ internal object GeoDcatMapper {
                 model.createResource(GeoDcatVocabulary.DCAT + "Dataset")
             }
         resource.addProperty(RDF.type, resourceType)
+        resource.addProperty(RDF.type, model.createResource(GeoDcatVocabulary.DCAT + "Resource"))
         if (!isService && config.contributorId.isNotBlank()) {
             resource.addProperty(
                 model.createProperty(GeoDcatVocabulary.DCATDE + "contributorID"),
@@ -199,7 +204,7 @@ internal object GeoDcatMapper {
                 "idf:html/idf:body/idf:idfMdMetadata/gmd:language/gco:CharacterString",
                 "lang",
             )
-        val languageTag = language?.takeIf(::isLanguageTag)
+        val languageTag = language?.let(::languageTag)
         val titleLiteral = languageTag?.let { model.createLiteral(title, it) } ?: model.createLiteral(title)
         resource.addProperty(DCTerms.title, titleLiteral)
         description?.let { value ->
@@ -270,14 +275,9 @@ internal object GeoDcatMapper {
         addConformity(model, resource, idf)
         addSpatialResolution(model, resource, record, idf)
         addLandingPage(model, resource, itemUri)
-        addDistributions(model, resource, record, idf, baseUrl)
+        addDistributions(model, resource, record, idf, baseUrl, isService)
         if (isService) addServiceProperties(model, resource, record, idf, itemUri, baseUrl)
         addCatalog(model, catalogUri, catalogId, itemUri, resource, isService, language, record, idf, config)
-        /*
-                if (!resource.hasProperty(model.createProperty(GeoDcatVocabulary.DCAT + "theme"))) {
-                    resource.addProperty(RDFS.comment, TODO_THEME)
-                }
-         */
         return model
     }
 
@@ -332,10 +332,7 @@ internal object GeoDcatMapper {
         resource: Resource,
         language: String?,
     ) {
-        val code =
-            language?.trim()?.lowercase()?.let { input ->
-                GeoDcatVocabulary.languages[input] ?: input.takeIf { it.length == 3 }?.uppercase()
-            } ?: return
+        val code = language?.let(::euLanguageCode) ?: return
         resource.addProperty(DCTerms.language, model.createResource(GeoDcatVocabulary.LANGUAGE_AUTHORITY + code))
     }
 
@@ -465,7 +462,7 @@ internal object GeoDcatMapper {
             val normalized = key.filter(Char::isDigit)
             if (normalized.isEmpty()) return@forEach
             val location = model.createResource("http://dcat-ap.de/def/politicalGeocoding/regionalKey/$normalized")
-            resource.addProperty(DCTerms.spatial, location)
+            resource.addProperty(model.createProperty(GeoDcatVocabulary.DCATDE + "politicalGeocodingURI"), location)
             val level =
                 when {
                     normalized.length <= 2 -> "state"
@@ -474,7 +471,7 @@ internal object GeoDcatMapper {
                 }
             resource.addProperty(
                 model.createProperty(GeoDcatVocabulary.DCATDE + "politicalGeocodingLevelURI"),
-                model.createResource("http://dcat-ap.de/def/politicalGeocoding/level/$level"),
+                model.createResource("http://dcat-ap.de/def/politicalGeocoding/Level/$level"),
             )
         }
     }
@@ -484,55 +481,82 @@ internal object GeoDcatMapper {
         resource: Resource,
         idf: org.w3c.dom.Document?,
     ) {
-        val temporalNodes = nodes(idf, "//*[local-name()='TimePeriod' or local-name()='TimeInstant']")
+        val temporalNodes =
+            nodes(
+                idf,
+                "idf:html/idf:body/idf:idfMdMetadata/gmd:identificationInfo/*/*[local-name()='extent']/gmd:EX_Extent/gmd:temporalElement/*/gmd:extent/*[local-name()='TimePeriod' or local-name()='TimeInstant']",
+            )
         temporalNodes.forEach { temporal ->
-            val begin =
-                IdfXml.getString(temporal, ".//*[local-name()='beginPosition']")?.takeUnless {
-                    it.equals("unknown", true) ||
-                        it.isBlank()
+            val isInstant = temporal.localName == "TimeInstant"
+            val startDate =
+                temporalPosition(temporal, if (isInstant) "timePosition" else "begin")
+                    ?.let(::typedDate)
+            val endDate =
+                if (isInstant) {
+                    startDate
+                } else {
+                    temporalPosition(temporal, "end")?.let(::typedDate)
                 }
-            val end =
-                IdfXml.getString(temporal, ".//*[local-name()='endPosition']")?.takeUnless {
-                    it.equals("unknown", true) ||
-                        it.isBlank()
-                }
-            val instant =
-                IdfXml.getString(temporal, ".//*[local-name()='timePosition']")?.takeUnless {
-                    it.equals("unknown", true) ||
-                        it.isBlank()
-                }
-            if (begin != null || end != null || instant != null) {
+            if (startDate != null || endDate != null) {
                 val period = model.createResource()
-                period.addProperty(RDF.type, model.createResource(GeoDcatVocabulary.DCAT + "PeriodOfTime"))
-                begin?.let {
-                    typedDate(it)?.let { date ->
-                        period.addProperty(
-                            model.createProperty(GeoDcatVocabulary.DCAT + "startDate"),
-                            date,
-                        )
-                    }
-                }
-                (end ?: instant)?.let {
-                    typedDate(it)?.let { date ->
-                        period.addProperty(
-                            model.createProperty(GeoDcatVocabulary.DCAT + "endDate"),
-                            date,
-                        )
-                    }
-                }
+                period.addProperty(RDF.type, DCTerms.PeriodOfTime)
+                startDate?.let { period.addProperty(model.createProperty(GeoDcatVocabulary.DCAT + "startDate"), it) }
+                endDate?.let { period.addProperty(model.createProperty(GeoDcatVocabulary.DCAT + "endDate"), it) }
                 resource.addProperty(DCTerms.temporal, period)
             }
         }
     }
 
+    private fun temporalPosition(
+        temporal: Node,
+        position: String,
+    ): String? {
+        val positionNode =
+            if (position == "timePosition") {
+                childNode(temporal, position)
+            } else {
+                childNode(temporal, "${position}Position")
+                    ?: childNode(temporal, position)
+                        ?.let { beginOrEnd ->
+                            childNode(beginOrEnd, "TimeInstant")?.let { instant ->
+                                childNode(instant, "timePosition")
+                            }
+                        }
+        }
+        return positionNode?.textContent?.takeUnless {
+            it.isBlank() || it.equals("unknown", true) || it.equals("now", true)
+        }
+    }
+
+    private fun childNode(
+        node: Node,
+        localName: String,
+    ): Node? {
+        val children = node.childNodes
+        return (0 until children.length)
+            .mapNotNull(children::item)
+            .firstOrNull { child ->
+                child.localName == localName || child.nodeName.substringAfter(':') == localName
+            }
+    }
+
     private data class Party(
-        val name: String,
-        val individual: Boolean,
-        val email: String? = null,
-        val phone: String? = null,
+        val organisation: String? = null,
+        val individualName: String? = null,
+        val position: String? = null,
+        val emails: List<String> = emptyList(),
+        val phones: List<String> = emptyList(),
         val url: String? = null,
+        val street: String? = null,
+        val city: String? = null,
+        val postalCode: String? = null,
+        val region: String? = null,
+        val country: String? = null,
         val role: String = "",
-    )
+    ) {
+        val name: String
+            get() = organisation ?: individualName ?: position.orEmpty()
+    }
 
     private fun addParties(
         model: Model,
@@ -568,9 +592,7 @@ internal object GeoDcatMapper {
             }
         }
         if (parsedParties.none { it.role.equals("pointOfContact", true) }) {
-            val name = first(record, idf, "", "t02_address.institution", "t02_address.address_value")
-            if (name != null) {
-                val party = Party(name, individual = false, role = "pointOfContact")
+            flatParty(record, "pointOfContact")?.let { party ->
                 resource.addProperty(
                     model.createProperty(GeoDcatVocabulary.DCAT + "contactPoint"),
                     contactPoint(model, party),
@@ -581,36 +603,84 @@ internal object GeoDcatMapper {
             val fallback =
                 parsedParties.firstOrNull { it.role.equals("owner", true) }
                     ?: parsedParties.firstOrNull { it.role.equals("pointOfContact", true) }
-            val name = fallback?.name ?: first(record, idf, "", "t02_address.institution", "t02_address.address_value")
-            if (name != null) {
-                val party = fallback ?: Party(name, individual = false, role = "publisher")
+            val party = fallback ?: flatParty(record, "publisher")
+            if (party != null) {
                 resource.addProperty(DCTerms.publisher, agent(model, party))
             }
         }
     }
 
+    private fun flatParty(
+        record: JsonObject,
+        role: String,
+    ): Party? {
+        val lastName = flatValues(record, "t02_address.lastname").firstOrNull()
+        val individualName =
+            lastName?.let {
+                listOfNotNull(
+                    flatValues(record, "t02_address.title").firstOrNull(),
+                    flatValues(record, "t02_address.firstname").firstOrNull(),
+                    it,
+                ).joinToString(" ")
+            }
+        val organisation =
+            if (individualName != null) {
+                flatValues(record, "t02_address.institution").firstOrNull()
+            } else {
+                flatValues(record, "t02_address.institution", "t02_address.address_value").firstOrNull()
+            }
+        val emails =
+            (flatValues(record, "t02_address.email") +
+                flatValues(record, "t021_communication.comm_value").filter { emailUri(it) != null })
+                .mapNotNull(::cleanText)
+                .distinct()
+        if (individualName == null && organisation == null && emails.isEmpty()) return null
+
+        return Party(
+            organisation = organisation,
+            individualName = individualName,
+            emails = emails,
+            street = flatValues(record, "t02_address.street").firstOrNull(),
+            city = flatValues(record, "t02_address.city").firstOrNull(),
+            postalCode = flatValues(record, "t02_address.postcode").firstOrNull(),
+            country = flatValues(record, "t02_address.country").firstOrNull(),
+            role = role,
+        )
+    }
+
     private fun partyFromNode(node: Node): Party? {
-        val individual = IdfXml.getString(node, "gmd:individualName/gco:CharacterString")
-        val organization = IdfXml.getString(node, "gmd:organisationName/gco:CharacterString")
-        val name =
-            organization ?: individual ?: IdfXml.getString(node, "gmd:positionName/gco:CharacterString") ?: return null
-        val email =
-            IdfXml.getString(
-                node,
-                "gmd:contactInfo/gmd:CI_Contact/gmd:address/gmd:CI_Address/gmd:electronicMailAddress/gco:CharacterString",
-            )
-        val phone =
-            IdfXml.getString(
-                node,
-                "gmd:contactInfo/gmd:CI_Contact/gmd:phone/gmd:CI_Telephone/gmd:voice/gco:CharacterString",
-            )
-        val url =
-            IdfXml.getString(
-                node,
-                "gmd:contactInfo/gmd:CI_Contact/gmd:onlineResource/gmd:CI_OnlineResource/gmd:linkage/gmd:URL",
-            )
-        val role = IdfXml.getString(node, "gmd:role/gmd:CI_RoleCode/@codeListValue").orEmpty()
-        return Party(name, individual != null && organization == null, email, phone, url, role)
+        val individual = cleanText(IdfXml.getString(node, "gmd:individualName/gco:CharacterString"))
+        val organisation = cleanText(IdfXml.getString(node, "gmd:organisationName/gco:CharacterString"))
+        val position = cleanText(IdfXml.getString(node, "gmd:positionName/gco:CharacterString"))
+        if (individual == null && organisation == null && position == null) return null
+
+        fun values(expression: String): List<String> =
+            IdfXml
+                .getNodeList(node, expression)
+                ?.let { nodes -> (0 until nodes.length).mapNotNull { cleanText(nodes.item(it)?.textContent) } }
+                .orEmpty()
+
+        fun value(expression: String): String? = cleanText(IdfXml.getString(node, expression))
+
+        val address = "gmd:contactInfo/gmd:CI_Contact/gmd:address/gmd:CI_Address/"
+        val deliveryPoints = values("${address}gmd:deliveryPoint/gco:CharacterString")
+        return Party(
+            organisation = organisation,
+            individualName = individual,
+            position = position,
+            emails = values("${address}gmd:electronicMailAddress/gco:CharacterString"),
+            phones = values("gmd:contactInfo/gmd:CI_Contact/gmd:phone/gmd:CI_Telephone/gmd:voice/gco:CharacterString"),
+            url =
+                absoluteUrl(
+                    value("gmd:contactInfo/gmd:CI_Contact/gmd:onlineResource/gmd:CI_OnlineResource/gmd:linkage/gmd:URL"),
+                ),
+            street = deliveryPoints.joinToString(", ").takeIf(String::isNotBlank),
+            city = value("${address}gmd:city/gco:CharacterString"),
+            postalCode = value("${address}gmd:postalCode/gco:CharacterString"),
+            region = value("${address}gmd:administrativeArea/gco:CharacterString"),
+            country = value("${address}gmd:country/gco:CharacterString"),
+            role = value("gmd:role/gmd:CI_RoleCode/@codeListValue").orEmpty(),
+        )
     }
 
     private fun contactPoint(
@@ -620,19 +690,28 @@ internal object GeoDcatMapper {
         model.createResource().apply {
             addProperty(
                 RDF.type,
-                model.createResource(GeoDcatVocabulary.VCARD + if (party.individual) "Individual" else "Organization"),
+                model.createResource(GeoDcatVocabulary.VCARD + if (party.individualName != null) "Individual" else "Organization"),
             )
-            addProperty(model.createProperty(GeoDcatVocabulary.VCARD + "fn"), party.name)
-            party.email?.let {
+            addProperty(RDF.type, model.createResource(GeoDcatVocabulary.VCARD + "Kind"))
+            (party.individualName ?: party.organisation ?: party.position)?.let {
+                addProperty(model.createProperty(GeoDcatVocabulary.VCARD + "fn"), it)
+            }
+            party.organisation?.let {
+                addProperty(model.createProperty(GeoDcatVocabulary.VCARD + "organization-name"), it)
+            }
+            party.position?.let {
+                addProperty(model.createProperty(GeoDcatVocabulary.VCARD + "title"), it)
+            }
+            party.emails.mapNotNull(::emailUri).forEach { email ->
                 addProperty(
                     model.createProperty(GeoDcatVocabulary.VCARD + "hasEmail"),
-                    model.createResource(asUri(it, "mailto:")),
+                    model.createResource(email),
                 )
             }
-            party.phone?.let {
+            party.phones.mapNotNull(::telUri).forEach { phone ->
                 addProperty(
                     model.createProperty(GeoDcatVocabulary.VCARD + "hasTelephone"),
-                    model.createResource(asUri(it, "tel:")),
+                    model.createResource(phone),
                 )
             }
             party.url?.let {
@@ -640,6 +719,31 @@ internal object GeoDcatMapper {
                     model.createProperty(GeoDcatVocabulary.VCARD + "hasURL"),
                     model.createResource(it),
                 )
+            }
+            val vcard = GeoDcatVocabulary.VCARD
+            val addressValues =
+                listOf(
+                    "street-address" to party.street,
+                    "locality" to party.city,
+                    "postal-code" to party.postalCode,
+                    "region" to party.region,
+                    "country-name" to party.country,
+                )
+            if (addressValues.any { it.second != null }) {
+                val address = model.createResource()
+                address.addProperty(RDF.type, model.createResource(vcard + "Address"))
+                addressValues.forEach { (property, value) ->
+                    value?.let { address.addProperty(model.createProperty(vcard + property), it) }
+                }
+                addProperty(model.createProperty(vcard + "hasAddress"), address)
+                listOf(
+                    "hasStreetAddress" to party.street,
+                    "hasPostalCode" to party.postalCode,
+                    "hasLocality" to party.city,
+                    "hasCountryName" to party.country,
+                ).forEach { (property, value) ->
+                    value?.let { addProperty(model.createProperty(vcard + property), it) }
+                }
             }
         }
 
@@ -650,13 +754,13 @@ internal object GeoDcatMapper {
         model.createResource().apply {
             addProperty(RDF.type, model.createResource(GeoDcatVocabulary.FOAF + "Agent"))
             addProperty(model.createProperty(GeoDcatVocabulary.FOAF + "name"), party.name)
-            party.email?.let {
+            party.emails.firstNotNullOfOrNull(::emailUri)?.let {
                 addProperty(
                     model.createProperty(GeoDcatVocabulary.FOAF + "mbox"),
-                    model.createResource(asUri(it, "mailto:")),
+                    model.createResource(it),
                 )
             }
-            party.url?.let {
+            absoluteUrl(party.url)?.let {
                 addProperty(
                     model.createProperty(GeoDcatVocabulary.FOAF + "homepage"),
                     model.createResource(it),
@@ -722,7 +826,11 @@ internal object GeoDcatMapper {
                 "idf:html/idf:body/idf:idfMdMetadata/gmd:dataQualityInfo/gmd:DQ_DataQuality/gmd:lineage/gmd:LI_Lineage/gmd:statement/gco:CharacterString",
                 "lineage",
             ) ?: return
-        resource.addProperty(DCTerms.provenance, statement)
+        val provenance =
+            model.createResource()
+                .addProperty(RDF.type, model.createResource(GeoDcatVocabulary.DCT + "ProvenanceStatement"))
+                .addProperty(RDFS.label, statement)
+        resource.addProperty(DCTerms.provenance, provenance)
     }
 
     private fun addConformity(
@@ -806,6 +914,7 @@ internal object GeoDcatMapper {
         record: JsonObject,
         idf: org.w3c.dom.Document?,
         baseUrl: String,
+        isService: Boolean,
     ) {
         val onlineResources =
             nodes(
@@ -822,6 +931,7 @@ internal object GeoDcatMapper {
                 )
                 return@forEach
             }
+            if (isService) return@forEach
             val distribution = model.createResource()
             distribution.addProperty(RDF.type, model.createResource(GeoDcatVocabulary.DCAT + "Distribution"))
             val accessUrl = resolveUrl(url, baseUrl)
@@ -856,7 +966,7 @@ internal object GeoDcatMapper {
             resource.addProperty(model.createProperty(GeoDcatVocabulary.DCAT + "distribution"), distribution)
         }
         val flatUrl = first(record, idf, "", "url")?.takeIf(String::isNotBlank)
-        if (onlineResources.isEmpty() && flatUrl != null) {
+        if (!isService && onlineResources.isEmpty() && flatUrl != null) {
             val distribution =
                 model.createResource().addProperty(
                     RDF.type,
@@ -882,8 +992,9 @@ internal object GeoDcatMapper {
         profile: String?,
     ) {
         if (profile.isNullOrBlank()) return
-        val token = profile.substringAfterLast('/').substringAfterLast('.').lowercase()
-        val code = GeoDcatVocabulary.fileTypes[token] ?: return
+        val normalizedProfile = profile.trim().lowercase()
+        val token = normalizedProfile.substringAfterLast('/').substringAfterLast('.')
+        val code = GeoDcatVocabulary.fileTypes[normalizedProfile] ?: GeoDcatVocabulary.fileTypes[token] ?: return
         distribution.addProperty(DCTerms.format, model.createResource(GeoDcatVocabulary.FILE_TYPE_AUTHORITY + code))
     }
 
@@ -1060,6 +1171,11 @@ internal object GeoDcatMapper {
         val catalogRecord = model.createResource("$itemUri#record")
         catalogRecord.addProperty(RDF.type, model.createResource(GeoDcatVocabulary.DCAT + "CatalogRecord"))
         catalogRecord.addProperty(model.createProperty(GeoDcatVocabulary.FOAF + "primaryTopic"), resource)
+        nodes(idf, "idf:html/idf:body/idf:idfMdMetadata/gmd:contact/gmd:CI_ResponsibleParty")
+            .mapNotNull(::partyFromNode)
+            .forEach { party ->
+                catalogRecord.addProperty(model.createProperty(GeoDcatVocabulary.DCAT + "contactPoint"), contactPoint(model, party))
+            }
         val dateStamp =
             first(record, idf, "idf:html/idf:body/idf:idfMdMetadata/gmd:dateStamp/gco:Date", "dateStamp")
                 ?: first(
@@ -1076,7 +1192,7 @@ internal object GeoDcatMapper {
             }
         }
         language?.let { lang ->
-            GeoDcatVocabulary.languages[lang.lowercase()]?.let { code ->
+            euLanguageCode(lang)?.let { code ->
                 catalogRecord.addProperty(
                     DCTerms.language,
                     model.createResource(GeoDcatVocabulary.LANGUAGE_AUTHORITY + code),
@@ -1102,7 +1218,7 @@ internal object GeoDcatMapper {
         catalog.addProperty(DCTerms.title, catalogTitle)
         catalog.addProperty(
             DCTerms.description,
-            config.catalogDescription.takeIf(String::isNotBlank) ?: "TODO: add a catalog description",
+            config.catalogDescription.takeIf(String::isNotBlank) ?: catalogTitle,
         )
         val publisherName = config.catalogPublisherName.takeIf(String::isNotBlank)
         if (publisherName != null) {
@@ -1120,8 +1236,6 @@ internal object GeoDcatMapper {
                 )
             }
             catalog.addProperty(DCTerms.publisher, publisher)
-        } else {
-            catalog.addProperty(RDFS.comment, TODO_PUBLISHER)
         }
         return catalog
     }
@@ -1215,20 +1329,64 @@ internal object GeoDcatMapper {
     ): List<String> = idf?.let { IdfXml.getStringList(it, xpath) }.orEmpty()
 
     private fun typedDate(value: String): Literal? {
-        val normalized = value.trim()
-        if (normalized.isEmpty()) return null
-        return runCatching {
-            if ('T' !in normalized) {
-                LocalDate.parse(normalized)
-                ModelFactory.createDefaultModel().createTypedLiteral(normalized, XSDDatatype.XSDdate)
-            } else {
-                runCatching { OffsetDateTime.parse(normalized) }.getOrElse { LocalDateTime.parse(normalized) }
-                ModelFactory.createDefaultModel().createTypedLiteral(normalized, XSDDatatype.XSDdateTime)
+        val normalized =
+            value.trim().replace(Regex("([+-]\\d{2})(\\d{2})$")) {
+                "${it.groupValues[1]}:${it.groupValues[2]}"
             }
-        }.getOrNull()
+        if (normalized.isEmpty()) return null
+        val yearPattern = Regex("^(\\d{4})(Z|[+-]\\d{2}:\\d{2})?$")
+        val yearMonthPattern = Regex("^(\\d{4}-\\d{2})(Z|[+-]\\d{2}:\\d{2})?$")
+        val datePattern = Regex("^(\\d{4}-\\d{2}-\\d{2})(Z|[+-]\\d{2}:\\d{2})?$")
+        val datatype = runCatching {
+            when {
+                yearPattern.matches(normalized) -> {
+                    val match = yearPattern.matchEntire(normalized)!!
+                    Year.parse(match.groupValues[1])
+                    match.groupValues[2].takeIf(String::isNotEmpty)?.let(ZoneOffset::of)
+                    XSDDatatype.XSDgYear
+                }
+
+                yearMonthPattern.matches(normalized) -> {
+                    val match = yearMonthPattern.matchEntire(normalized)!!
+                    YearMonth.parse(match.groupValues[1])
+                    match.groupValues[2].takeIf(String::isNotEmpty)?.let(ZoneOffset::of)
+                    XSDDatatype.XSDgYearMonth
+                }
+
+                datePattern.matches(normalized) -> {
+                    val match = datePattern.matchEntire(normalized)!!
+                    LocalDate.parse(match.groupValues[1])
+                    match.groupValues[2].takeIf(String::isNotEmpty)?.let(ZoneOffset::of)
+                    XSDDatatype.XSDdate
+                }
+
+                'T' in normalized -> {
+                    val validDateTime =
+                        runCatching { OffsetDateTime.parse(normalized, DateTimeFormatter.ISO_OFFSET_DATE_TIME) }.isSuccess ||
+                            runCatching { LocalDateTime.parse(normalized, DateTimeFormatter.ISO_LOCAL_DATE_TIME) }.isSuccess
+                    XSDDatatype.XSDdateTime.takeIf { validDateTime }
+                }
+
+                else -> null
+            }
+        }.getOrNull() ?: return null
+        return ResourceFactory.createTypedLiteral(normalized, datatype)
     }
 
-    private fun isLanguageTag(value: String): Boolean = value.matches(Regex("[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*"))
+    private fun euLanguageCode(value: String): String? {
+        val language = value.trim().substringBefore('-').substringBefore('_').lowercase()
+        if (language.length == 2) {
+            return runCatching { Locale.forLanguageTag(language).isO3Language.uppercase() }.getOrNull()
+        }
+        return GeoDcatVocabulary.languages[language] ?: language.takeIf { it.length == 3 }?.uppercase()
+    }
+
+    private fun languageTag(value: String): String? {
+        val euLanguageCode = euLanguageCode(value) ?: return null
+        return Locale.getISOLanguages().firstOrNull { language ->
+            runCatching { Locale.forLanguageTag(language).isO3Language.equals(euLanguageCode, true) }.getOrDefault(false)
+        }
+    }
 
     private fun themeCode(value: String): String? {
         val candidate =
@@ -1262,8 +1420,21 @@ internal object GeoDcatMapper {
         return if (trimmed.contains("://")) trimmed else "http://$trimmed"
     }
 
-    private fun asUri(
-        value: String,
-        scheme: String,
-    ): String = if (value.contains(":") || value.startsWith("http", true)) value else scheme + value
+    private fun cleanText(value: String?): String? = value?.trim()?.replace(Regex("\\s+"), " ")?.takeIf(String::isNotEmpty)
+
+    private fun emailUri(value: String): String? {
+        val email = cleanText(value)?.takeIf { '@' in it && !it.any(Char::isWhitespace) } ?: return null
+        return runCatching { URI("mailto:$email") }.getOrNull()?.takeIf(URI::isAbsolute)?.toString()
+    }
+
+    private fun telUri(value: String): String? {
+        val phone = cleanText(value)?.replace(Regex("[\\s().-]"), "") ?: return null
+        if (!phone.matches(Regex("\\+?\\d+"))) return null
+        return runCatching { URI("tel:$phone") }.getOrNull()?.takeIf(URI::isAbsolute)?.toString()
+    }
+
+    private fun absoluteUrl(value: String?): String? {
+        val url = cleanText(value) ?: return null
+        return runCatching { URI(url) }.getOrNull()?.takeIf(URI::isAbsolute)?.toString()
+    }
 }

@@ -31,6 +31,15 @@ Use the following command to check for updates:
 
 Create an annotated tag with the release version in the main or support branch, to create a release version.
 
+## Export validation
+
+### RDF
+
+* go to: https://www.itb.ec.europa.eu/shacl/any/upload
+* add RDF-file to validator
+* add Shape: https://github.com/SEMICeu/DCAT-AP/blob/master/releases/3.0.0/shacl/dcat-ap-SHACL.ttl
+* add Shape: https://github.com/GovDataOfficial/DCAT-AP.de-SHACL-Validation/blob/master/validator/resources/v3.0/shapes/dcat-ap-SHACL-DE.ttl
+
 ## Further documentation
 
 * [Ktor](https://ktor.io/docs)

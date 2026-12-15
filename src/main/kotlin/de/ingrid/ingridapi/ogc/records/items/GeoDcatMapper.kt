@@ -94,7 +94,7 @@ internal object GeoDcatMapper {
             "Dataset" to "dataset",
             "DataService" to "service",
             "CatalogRecord" to "record",
-        ).forEach { (type, property) ->
+        ).forEach { [type, property] ->
             val resourceType = model.createResource(GeoDcatVocabulary.DCAT + type)
             model.listResourcesWithProperty(RDF.type, resourceType).toList().forEach { subject ->
                 catalog.addProperty(model.createProperty(GeoDcatVocabulary.DCAT + property), subject)
@@ -732,7 +732,7 @@ internal object GeoDcatMapper {
             if (addressValues.any { it.second != null }) {
                 val address = model.createResource()
                 address.addProperty(RDF.type, model.createResource(vcard + "Address"))
-                addressValues.forEach { (property, value) ->
+                addressValues.forEach { [property, value] ->
                     value?.let { address.addProperty(model.createProperty(vcard + property), it) }
                 }
                 addProperty(model.createProperty(vcard + "hasAddress"), address)
@@ -741,7 +741,7 @@ internal object GeoDcatMapper {
                     "hasPostalCode" to party.postalCode,
                     "hasLocality" to party.city,
                     "hasCountryName" to party.country,
-                ).forEach { (property, value) ->
+                ).forEach { [property, value] ->
                     value?.let { addProperty(model.createProperty(vcard + property), it) }
                 }
             }
@@ -1087,7 +1087,7 @@ internal object GeoDcatMapper {
             }
         val capabilities =
             operationCapabilities ?: onlineResources(idf)
-                .firstOrNull { (url, name, desc) ->
+                .firstOrNull { [url, name, desc] ->
                     url.contains("GetCapabilities", true) || name.contains("GetCapabilities", true) ||
                         desc.contains("GetCapabilities", true)
                 }?.first

@@ -569,7 +569,7 @@ class GeoDcatMapperTest {
                 Triple("2020-01-01T00:00:00+0100", "2020-01-01T00:00:00+01:00", "dateTime"),
             )
 
-        cases.forEachIndexed { index, (input, expected, datatype) ->
+        cases.forEachIndexed { index, [input, expected, datatype] ->
             val idf =
                 replaceTimePeriod(
                     datasetIdf(),

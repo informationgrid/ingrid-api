@@ -1,11 +1,13 @@
 package de.ingrid.ingridapi.portal
 
 import de.ingrid.ingridapi.core.services.ElasticsearchService
+import de.ingrid.ingridapi.core.services.SearchException
 import de.ingrid.ingridapi.core.services.SearchResult
 import de.ingrid.ingridapi.plugins.openApiSpecSource
 import de.ingrid.ingridapi.portal.model.Catalog
 import de.ingrid.ingridapi.portal.model.ResponseHierarchy
 import de.ingrid.ingridapi.portal.services.CatalogService
+import io.github.oshai.kotlinlogging.KotlinLogging.logger
 import io.ktor.http.HttpStatusCode
 import io.ktor.openapi.ExampleObject
 import io.ktor.openapi.GenericElement
@@ -15,7 +17,6 @@ import io.ktor.openapi.OpenApiInfo
 import io.ktor.openapi.jsonSchema
 import io.ktor.server.application.Application
 import io.ktor.server.plugins.di.dependencies
-import io.ktor.server.plugins.di.resolve
 import io.ktor.server.plugins.swagger.swaggerUI
 import io.ktor.server.request.receiveText
 import io.ktor.server.response.respond
@@ -25,6 +26,8 @@ import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import io.ktor.server.routing.openapi.describe
 import io.ktor.utils.io.ExperimentalKtorApi
+
+private val log = logger {}
 
 @OptIn(ExperimentalKtorApi::class)
 fun Application.configurePortalRouting() {
@@ -96,7 +99,20 @@ fun Application.configurePortalRouting() {
                 val elastic = dependencies.resolve<ElasticsearchService>()
                 val catalogService = dependencies.resolve<CatalogService>()
                 val response = elastic.search(getHierarchy(index, parentUuid))
-                val result = catalogService.convertCatalogHierarchyResponse(response)
+                val hitIds = catalogService.getHierarchyHitIds(response)
+                val idsWithChildren =
+                    if (hitIds.isEmpty()) {
+                        emptySet()
+                    } else {
+                        try {
+                            catalogService.getIdsWithChildren(elastic.search(getHierarchyChildrenQuery(index, hitIds)))
+                        } catch (ex: SearchException) {
+                            // e.g. parent fields mapped as "text" in this index, which cannot be aggregated
+                            log.warn { "Could not determine children for hierarchy of '$index', showing no children: ${ex.message}" }
+                            emptySet()
+                        }
+                    }
+                val result = catalogService.convertCatalogHierarchyResponse(response, idsWithChildren)
                 call.respond(result)
             }.describe {
                 description = "Get the hierarchical structure of the datasets of a catalog"

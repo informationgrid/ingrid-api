@@ -22,13 +22,13 @@ class JsonUtilsTest {
         val source =
             Json
                 .parseToJsonElement(
-                    """{"children":[{"object_node":{"obj_uuid":"a"}},{"object_node":{"obj_uuid":"b"}}],"single":[1],"singleObject":[{"x":1}]}""",
+                    """{"items":[{"node":{"id":"a"}},{"node":{"id":"b"}}],"single":[1],"singleObject":[{"x":1}]}""",
                 ).jsonObject
 
         assertEquals(
             Json
                 .parseToJsonElement(
-                    """{"children.object_node.obj_uuid":["a","b"],"single":[1],"singleObject.x":[1]}""",
+                    """{"items.node.id":["a","b"],"single":[1],"singleObject.x":[1]}""",
                 ).jsonObject,
             source.flattenKeys(),
         )
